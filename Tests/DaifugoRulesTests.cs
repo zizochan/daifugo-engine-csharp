@@ -1,0 +1,1381 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+
+namespace Zizo.Daifugo.Tests
+{
+    public class DaifugoRulesTests
+    {
+        private static readonly DaifugoRuleSettings NoStairs = DaifugoRuleSettings.Basic.With(
+            isStairsEnabled: false
+        );
+
+        private static readonly DaifugoRuleSettings PartialSuitLock =
+            DaifugoRuleSettings.Basic.With(isSuitLockEnabled: true, isPartialSuitLockEnabled: true);
+
+        private static readonly DaifugoRuleSettings SpadeThreeReturn =
+            DaifugoRuleSettings.Basic.With(isSpadeThreeReturnEnabled: true);
+
+        // 解釈が複数ある場合は最初のもの（Group、なければ一番強い階段）
+        private static CardPlay PlayOf(string cards)
+        {
+            return PlayAnalyzer.Analyze(CardNotation.ParseCards(cards)).First();
+        }
+
+        // 場の状況を作る。settings を省略すると、階段あり・特殊ルールなし（Basic）
+        // field は場に出ている手（null なら場が空）、lockedSuits は縛られたスート（"SH" のような文字）
+        private static DaifugoPlayContext ContextOf(
+            string field = null,
+            bool isReversed = false,
+            string lockedSuits = "",
+            DaifugoRuleSettings settings = null
+        )
+        {
+            return new DaifugoPlayContext(
+                settings ?? DaifugoRuleSettings.Basic,
+                field == null ? null : PlayOf(field),
+                isReversed,
+                SuitsOf(lockedSuits)
+            );
+        }
+
+        // 強さは、強さが逆なら逆になる。ジョーカーだけの手は、逆でも最強のまま
+        [Test]
+        public void GetStrength_ReversesNumbers_ButKeepsJokerOnlyStrongest()
+        {
+            CardPlay three = PlayOf("S3");
+            CardPlay two = PlayOf("S2");
+            CardPlay joker = PlayOf("JK");
+
+            Assert.Greater(
+                DaifugoRules.GetStrength(two, false),
+                DaifugoRules.GetStrength(three, false)
+            );
+            Assert.Greater(
+                DaifugoRules.GetStrength(three, true),
+                DaifugoRules.GetStrength(two, true)
+            );
+            Assert.Greater(
+                DaifugoRules.GetStrength(joker, false),
+                DaifugoRules.GetStrength(two, false)
+            );
+            Assert.Greater(
+                DaifugoRules.GetStrength(joker, true),
+                DaifugoRules.GetStrength(three, true)
+            );
+        }
+
+        // 場が空なら何でも出せる
+        [Test]
+        public void CanBeat_ReturnsTrue_WhenFieldIsEmpty()
+        {
+            Assert.IsTrue(DaifugoRules.CanBeat(PlayOf("S3"), ContextOf()));
+        }
+
+        // 階段なしの場合、場が空でも階段は出せない
+        [Test]
+        public void CanBeat_ReturnsFalse_ForStairs_WhenStairsDisabled()
+        {
+            Assert.IsFalse(DaifugoRules.CanBeat(PlayOf("S3 S4 S5"), ContextOf(settings: NoStairs)));
+            Assert.IsTrue(DaifugoRules.CanBeat(PlayOf("S3 S4 S5"), ContextOf()));
+        }
+
+        // 同じ形・同じ枚数で、より強い場合だけ出せる
+        [TestCase("S5", "S6", true)]
+        [TestCase("S5", "H5", false)] // 同じ強さは出せない
+        [TestCase("S6", "S5", false)]
+        [TestCase("S2", "JK", true)]
+        [TestCase("JK", "S2", false)]
+        [TestCase("S5 H5", "S6", false)] // 枚数が違う
+        [TestCase("S5 H5", "D6 C6", true)]
+        [TestCase("S5 H5", "D6 JK", true)]
+        [TestCase("S5 H5 D5", "S6 S7 S8", false)] // 形が違う
+        [TestCase("S5 S6 S7", "H6 H7 H8", true)]
+        [TestCase("S5 S6 S7", "H5 H6 H7", false)]
+        [TestCase("S5 S6 S7", "H6 H7 H8 H9", false)] // 枚数が違う階段
+        public void CanBeat_ComparesTypeCountAndStrength(string field, string play, bool expected)
+        {
+            Assert.AreEqual(expected, DaifugoRules.CanBeat(PlayOf(play), ContextOf(field)));
+        }
+
+        // 場が空の時は、手札から作れる全ての出し方を返す
+        [Test]
+        public void GetLegalPlays_ReturnsAllPlays_WhenFieldIsEmpty()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 H3 S4 S5");
+
+            List<string> plays = DaifugoRules
+                .GetLegalPlays(hand, ContextOf())
+                .Select(play => CardNotation.Format(play.Cards))
+                .ToList();
+
+            CollectionAssert.AreEquivalent(
+                new[] { "S3", "H3", "S3 H3", "S4", "S5", "S3 S4 S5" },
+                plays
+            );
+        }
+
+        // 場に出ている形・枚数で、より強い手だけを返す
+        [Test]
+        public void GetLegalPlays_ReturnsOnlyStrongerSameShape()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 H3 S8 H8 D8 SK");
+
+            List<string> plays = DaifugoRules
+                .GetLegalPlays(hand, ContextOf("C5 D5"))
+                .Select(play => CardNotation.Format(play.Cards))
+                .ToList();
+
+            CollectionAssert.AreEquivalent(new[] { "S8 H8", "S8 D8", "H8 D8" }, plays);
+        }
+
+        // ジョーカーを使った出し方も返す
+        [Test]
+        public void GetLegalPlays_IncludesJokerPlays()
+        {
+            List<Card> hand = CardNotation.ParseCards("S7 S9 JK");
+
+            List<string> plays = DaifugoRules
+                .GetLegalPlays(hand, ContextOf("H4 H5 H6"))
+                .Select(play => CardNotation.Format(play.Cards))
+                .ToList();
+
+            CollectionAssert.AreEquivalent(new[] { "S7 S9 JK" }, plays);
+        }
+
+        // 1 枚出しの場に、ジョーカー単体を出せる
+        [Test]
+        public void GetLegalPlays_IncludesSingleJoker()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 JK");
+
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(hand, ContextOf("S2"));
+
+            Assert.AreEqual(1, plays.Count);
+            Assert.IsTrue(plays[0].IsJokerOnly);
+        }
+
+        // 返す手は弱い順
+        [Test]
+        public void GetLegalPlays_IsSortedByStrength()
+        {
+            List<Card> hand = CardNotation.ParseCards("SK S3 JK S9");
+
+            List<int> strengths = DaifugoRules
+                .GetLegalPlays(hand, ContextOf("H3"))
+                .Select(play => play.Strength)
+                .ToList();
+
+            CollectionAssert.IsOrdered(strengths);
+        }
+
+        // 強い順に指定枚数を返す
+        [Test]
+        public void GetStrongestCards_ReturnsStrongestCards()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 JK HA S2 D7");
+
+            CollectionAssert.AreEqual(
+                CardNotation.ParseCards("JK S2"),
+                DaifugoRules.GetStrongestCards(hand, 2)
+            );
+        }
+
+        // 8 を含む手は 8 切りになる（ジョーカーで補った 8 も含む。ジョーカーだけの手は含まない）
+        [TestCase("S8", true)]
+        [TestCase("S8 H8", true)]
+        [TestCase("S8 JK", true)]
+        [TestCase("S7 S8 S9", true)]
+        [TestCase("S6 S7 JK", true)] // ジョーカーが 8 の代わり
+        [TestCase("S7 JK S9", true)] // ジョーカーが 8 の代わり
+        [TestCase("S9", false)]
+        [TestCase("S7 H7", false)]
+        [TestCase("S9 S10 SJ", false)]
+        [TestCase("JK", false)]
+        public void CausesEightCut_ReturnsTrue_WhenPlayContainsEight(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(isEightCutEnabled: true);
+
+            Assert.AreEqual(expected, DaifugoRules.CausesEightCut(PlayOf(cards), settings));
+        }
+
+        // 8 切りの数字を変えると、その数字で 8 切りになり、8 ではならない（例: 4 切り）
+        [TestCase("S4", true)]
+        [TestCase("S3 JK S5", true)] // ジョーカーが 4 の代わり
+        [TestCase("S8", false)]
+        public void CausesEightCut_UsesEightCutRanks(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isEightCutEnabled: true,
+                eightCutRanks: new[] { CardRank.Four }
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesEightCut(PlayOf(cards), settings));
+        }
+
+        // 8 切りが無効な設定では、8 を出しても 8 切りにならない
+        [Test]
+        public void CausesEightCut_ReturnsFalse_WhenDisabled()
+        {
+            var enabled = DaifugoRuleSettings.Basic.With(playerCount: 4, isEightCutEnabled: true);
+            var disabled = DaifugoRuleSettings.Basic.With(playerCount: 4, isEightCutEnabled: false);
+
+            Assert.IsTrue(DaifugoRules.CausesEightCut(PlayOf("S8"), enabled));
+            Assert.IsFalse(DaifugoRules.CausesEightCut(PlayOf("S8"), disabled));
+        }
+
+        // 革命中は強さが逆になる（ジョーカーだけの手は最強のまま）
+        [TestCase("S5", "S4", true)]
+        [TestCase("S5", "S6", false)]
+        [TestCase("S5", "H5", false)] // 同じ強さは出せない
+        [TestCase("S3", "S2", false)]
+        [TestCase("S2", "JK", true)]
+        [TestCase("JK", "S3", false)]
+        [TestCase("S5 H5", "D4 JK", true)]
+        [TestCase("S5 S6 S7", "H4 H5 H6", true)]
+        [TestCase("S5 S6 S7", "H6 H7 H8", false)]
+        public void CanBeat_ReversesStrength_WhenRevolution(
+            string field,
+            string play,
+            bool expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CanBeat(PlayOf(play), ContextOf(field, isReversed: true))
+            );
+        }
+
+        // 革命中は、出せる手を革命中の強さで判定し、弱い順（数字の大きい順）に並べる
+        [Test]
+        public void GetLegalPlays_UsesReversedStrength_WhenRevolution()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("S3 S9 D2 JK"),
+                ContextOf("SK", isReversed: true)
+            );
+
+            CollectionAssert.AreEqual(
+                new[] { "S9", "S3", "JK" },
+                plays.Select(play => CardNotation.Format(play.Cards))
+            );
+        }
+
+        // 同じ数字の 4 枚以上の複数枚出しは革命になる（ジョーカーを含めてよい）
+        [TestCase("S5 H5 D5 C5", true)]
+        [TestCase("S5 H5 D5 JK", true)]
+        [TestCase("S5 H5 D5 C5 JK", true)]
+        [TestCase("S5 H5 D5", false)]
+        [TestCase("S3 S4 S5 S6", false)] // 階段は革命にならない
+        public void IsRevolutionPlay_ReturnsTrue_WhenGroupOfFourOrMore(string cards, bool expected)
+        {
+            Assert.AreEqual(expected, DaifugoRules.IsRevolutionPlay(PlayOf(cards)));
+        }
+
+        // 革命が無効な設定では、4 枚出しても革命にならない
+        [Test]
+        public void CausesRevolution_ReturnsFalse_WhenDisabled()
+        {
+            var enabled = DaifugoRuleSettings.Basic.With(playerCount: 4, isRevolutionEnabled: true);
+            var disabled = DaifugoRuleSettings.Basic.With(
+                playerCount: 4,
+                isRevolutionEnabled: false
+            );
+
+            Assert.IsTrue(DaifugoRules.CausesRevolution(PlayOf("S5 H5 D5 C5"), enabled));
+            Assert.IsFalse(DaifugoRules.CausesRevolution(PlayOf("S5 H5 D5 C5"), disabled));
+        }
+
+        // スートを "SH" のような文字で表す（S: スペード, H: ハート, D: ダイヤ, C: クラブ）
+        private static List<CardSuit> SuitsOf(string suits)
+        {
+            return suits
+                .Select(letter => CardNotation.ParseCards($"{letter}3").Single().Suit)
+                .ToList();
+        }
+
+        private static string FormatSuits(IEnumerable<CardSuit> suits)
+        {
+            return string.Concat(suits.Select(suit => suit.ToString()[0]));
+        }
+
+        // 縛りになるのは、同じスートの階段どうしか、ジョーカーを含まない複数枚出しどうしでスートが同じ場合
+        [TestCase("S5", "S6", "S")]
+        [TestCase("S5", "H6", "")]
+        [TestCase("S5 H5", "S6 H6", "SH")]
+        [TestCase("S5 H5", "S6 D6", "")]
+        [TestCase("S5 JK", "S6 H6", "")] // ジョーカーを含む手では縛りにならない
+        [TestCase("S5 H5", "S6 JK", "")]
+        [TestCase("S3 S4 S5", "S6 S7 S8", "S")]
+        [TestCase("S3 S4 S5", "S6 JK S8", "S")] // 階段はジョーカーを含んでもスートが決まる
+        [TestCase("S3 S4 S5", "H6 H7 H8", "")]
+        public void GetNewSuitLock_ReturnsSuits_WhenSameSuits(
+            string field,
+            string play,
+            string expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                FormatSuits(DaifugoRules.GetNewSuitLock(PlayOf(play), ContextOf(field)))
+            );
+        }
+
+        // 片縛り: スートの一部だけが同じでも、同じスートで縛りになる（ジョーカーを含む複数枚出しでは縛りにならない）
+        [TestCase("S5", "S6", "S")]
+        [TestCase("S5", "H6", "")]
+        [TestCase("S5 H5", "S6 D6", "S")]
+        [TestCase("S5 H5", "S6 H6", "SH")]
+        [TestCase("S5 H5", "C6 D6", "")]
+        [TestCase("S5 H5 D5", "S6 H6 C6", "SH")]
+        [TestCase("S5 H5", "S6 JK", "")]
+        [TestCase("S3 S4 S5", "S6 S7 S8", "S")]
+        public void GetNewSuitLock_ReturnsCommonSuits_WhenPartialSuitLockEnabled(
+            string field,
+            string play,
+            string expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                FormatSuits(
+                    DaifugoRules.GetNewSuitLock(
+                        PlayOf(play),
+                        ContextOf(field, settings: PartialSuitLock)
+                    )
+                )
+            );
+        }
+
+        // 片縛り中は、縛られたスートを全て含む手しか出せない（残りのスートは何でもよい。足りないスートはジョーカーで補える）
+        [TestCase("S5 D5", "S", "S6 H6", true)]
+        [TestCase("S5 D5", "S", "H6 C6", false)]
+        [TestCase("S5 D5", "S", "H6 JK", true)]
+        [TestCase("S5 H5", "SH", "S6 H6", true)]
+        [TestCase("S5 H5", "SH", "S6 JK", true)]
+        [TestCase("S5 H5", "SH", "S6 D6", false)]
+        [TestCase("S5", "S", "S6", true)]
+        [TestCase("S5", "S", "H6", false)]
+        [TestCase("S3 S4 S5", "S", "H6 H7 JK", false)] // 階段のスートはジョーカーで変えられない
+        public void CanBeat_RequiresLockedSuitsIncluded_WhenPartialSuitLock(
+            string field,
+            string lockedSuits,
+            string play,
+            bool expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CanBeat(
+                    PlayOf(play),
+                    ContextOf(field, lockedSuits: lockedSuits, settings: PartialSuitLock)
+                )
+            );
+        }
+
+        // 片縛りなし（全縛り）の縛り中は、縛られたスート以外のカードを含む手は出せない
+        [Test]
+        public void CanBeat_RejectsOtherSuits_WhenFullSuitLock()
+        {
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(PlayOf("S6 H6"), ContextOf("S5 D5", lockedSuits: "S"))
+            );
+        }
+
+        // 縛り中は、縛られたスートの手しか出せない（ジョーカーはどのスートの代わりにもなる）
+        [TestCase("S5", "S", "S6", true)]
+        [TestCase("S5", "S", "H6", false)]
+        [TestCase("S5", "S", "JK", true)]
+        [TestCase("S5 H5", "SH", "S6 H6", true)]
+        [TestCase("S5 H5", "SH", "S6 JK", true)]
+        [TestCase("S5 H5", "SH", "D6 JK", false)]
+        [TestCase("S5 H5", "SH", "S6 D6", false)]
+        [TestCase("S3 S4 S5", "S", "S6 S7 S8", true)]
+        [TestCase("S3 S4 S5", "S", "H6 H7 H8", false)]
+        public void CanBeat_RequiresLockedSuits(
+            string field,
+            string lockedSuits,
+            string play,
+            bool expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CanBeat(PlayOf(play), ContextOf(field, lockedSuits: lockedSuits))
+            );
+        }
+
+        // 縛り中は、縛られたスートの手だけを出せる手として返す
+        [Test]
+        public void GetLegalPlays_ReturnsOnlyLockedSuits_WhenLocked()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("H6 S7 D9 SK JK"),
+                ContextOf("S5", lockedSuits: "S")
+            );
+
+            CollectionAssert.AreEqual(
+                new[] { "S7", "SK", "JK" },
+                plays.Select(play => CardNotation.Format(play.Cards))
+            );
+        }
+
+        // J を含む手は 11 バックになる（ジョーカーで補った J も含む。ジョーカーだけの手は含まない）
+        [TestCase("SJ", true)]
+        [TestCase("SJ HJ", true)]
+        [TestCase("SJ JK", true)]
+        [TestCase("S10 SJ SQ", true)]
+        [TestCase("S10 JK SQ", true)] // ジョーカーが J の代わり
+        [TestCase("S9 S10 JK", true)] // 端のジョーカーは J になる
+        [TestCase("SQ", false)]
+        [TestCase("S8 S9 S10", false)]
+        [TestCase("JK", false)]
+        public void CausesElevenBack_ReturnsTrue_WhenPlayContainsJack(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isElevenBackEnabled: true
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesElevenBack(PlayOf(cards), settings));
+        }
+
+        // 11 バックの数字を複数にすると、どれを含む手でも 11 バックになる（例: 4・7・J）
+        [TestCase("S4", true)]
+        [TestCase("S7 H7", true)]
+        [TestCase("SJ", true)]
+        [TestCase("S5 S6 JK", true)] // 端のジョーカーが 7 になる
+        [TestCase("S8 S9 S10", false)]
+        [TestCase("JK", false)]
+        public void CausesElevenBack_UsesElevenBackRanks(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isElevenBackEnabled: true,
+                elevenBackRanks: new[] { CardRank.Four, CardRank.Seven, CardRank.Jack }
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesElevenBack(PlayOf(cards), settings));
+        }
+
+        // 11 バックが無効な設定では、J を出しても 11 バックにならない
+        [Test]
+        public void CausesElevenBack_ReturnsFalse_WhenDisabled()
+        {
+            var enabled = DaifugoRuleSettings.Basic.With(playerCount: 4, isElevenBackEnabled: true);
+            var disabled = DaifugoRuleSettings.Basic.With(
+                playerCount: 4,
+                isElevenBackEnabled: false
+            );
+
+            Assert.IsTrue(DaifugoRules.CausesElevenBack(PlayOf("SJ"), enabled));
+            Assert.IsFalse(DaifugoRules.CausesElevenBack(PlayOf("SJ"), disabled));
+        }
+
+        // 階段なしの場合、出せる手に階段を含めない
+        [Test]
+        public void GetLegalPlays_ExcludesStairs_WhenStairsDisabled()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 S4 S5 H5");
+
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                hand,
+                ContextOf(settings: NoStairs)
+            );
+
+            Assert.IsFalse(plays.Any(play => play.Type == PlayType.Stairs));
+            Assert.IsTrue(
+                DaifugoRules
+                    .GetLegalPlays(hand, ContextOf())
+                    .Any(play => play.Type == PlayType.Stairs)
+            );
+        }
+
+        // 階段なしの場合、選んだカードを階段としては出せない
+        [Test]
+        public void FindPlay_ReturnsNull_ForStairs_WhenStairsDisabled()
+        {
+            List<Card> cards = CardNotation.ParseCards("S3 S4 S5");
+
+            Assert.IsNull(DaifugoRules.FindPlay(cards, ContextOf(settings: NoStairs)));
+            Assert.IsNotNull(DaifugoRules.FindPlay(cards, ContextOf()));
+        }
+
+        // ジョーカーが複数枚で、複数枚出しにも階段にもなる場合、階段なしなら複数枚出しとして出す
+        [Test]
+        public void FindPlay_ChoosesGroup_WhenStairsDisabled()
+        {
+            CardPlay play = DaifugoRules.FindPlay(
+                CardNotation.ParseCards("JK JK JK"),
+                ContextOf(settings: NoStairs)
+            );
+
+            Assert.AreEqual(PlayType.Group, play.Type);
+        }
+
+        // スペ 3 返しになるのは、場がジョーカー 1 枚の時に♠3 を 1 枚出す場合だけ
+        [TestCase("JK", "S3", true)]
+        [TestCase("JK", "H3", false)]
+        [TestCase("JK", "S4", false)]
+        [TestCase("S2", "S3", false)]
+        [TestCase("JK JK", "S3 H3", false)] // ジョーカー 2 枚には返せない
+        [TestCase("S5 JK", "S3 H3", false)]
+        public void CausesSpadeThreeReturn_ReturnsTrue_OnlyForSpadeThreeOnSingleJoker(
+            string field,
+            string play,
+            bool expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CausesSpadeThreeReturn(PlayOf(play), PlayOf(field), SpadeThreeReturn)
+            );
+        }
+
+        // スペ 3 返しのカードを変えると、そのカードで返す（♥5・♦7 にすると♠3 では返せない）
+        [TestCase("H5", true)]
+        [TestCase("D7", true)]
+        [TestCase("S3", false)]
+        public void CausesSpadeThreeReturn_UsesSpadeThreeReturnCards(string play, bool expected)
+        {
+            DaifugoRuleSettings settings = SpadeThreeReturn.With(
+                spadeThreeReturnCards: CardNotation.ParseCards("H5 D7")
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CausesSpadeThreeReturn(PlayOf(play), PlayOf("JK"), settings)
+            );
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CanBeat(PlayOf(play), new DaifugoPlayContext(settings, PlayOf("JK")))
+            );
+        }
+
+        // スペ 3 返しが無効なら、♠3 でも返せない
+        [Test]
+        public void CausesSpadeThreeReturn_ReturnsFalse_WhenDisabled()
+        {
+            Assert.IsFalse(
+                DaifugoRules.CausesSpadeThreeReturn(
+                    PlayOf("S3"),
+                    PlayOf("JK"),
+                    DaifugoRuleSettings.Basic
+                )
+            );
+        }
+
+        // スペ 3 返しが有効なら、ジョーカー 1 枚の上に♠3 を出せる（強さが逆でも同じ。縛り中は♠縛りの時だけ）
+        [Test]
+        public void CanBeat_AllowsSpadeThreeOnJoker_WhenEnabled()
+        {
+            CardPlay spadeThree = PlayOf("S3");
+
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(spadeThree, ContextOf("JK", settings: SpadeThreeReturn))
+            );
+            Assert.IsFalse(DaifugoRules.CanBeat(spadeThree, ContextOf("JK")));
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    spadeThree,
+                    ContextOf("JK", isReversed: true, settings: SpadeThreeReturn)
+                )
+            );
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    spadeThree,
+                    ContextOf("JK", lockedSuits: "S", settings: SpadeThreeReturn)
+                )
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    spadeThree,
+                    ContextOf("JK", lockedSuits: "H", settings: SpadeThreeReturn)
+                )
+            );
+        }
+
+        // スペ 3 返しが有効なら、ジョーカー 1 枚の場に出せる手は♠3 だけ
+        [Test]
+        public void GetLegalPlays_ReturnsSpadeThree_OnSingleJoker()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("S3 H3 D9 S2"),
+                ContextOf("JK", settings: SpadeThreeReturn)
+            );
+
+            CollectionAssert.AreEqual(
+                new[] { "S3" },
+                plays.Select(play => CardNotation.Format(play.Cards))
+            );
+        }
+
+        // 禁止上がりのカードは、ジョーカー・一番強い数字（強さが逆なら 3）・8 切りが有効な時の 8
+        [TestCase("JK", false, true, true)]
+        [TestCase("S2", false, true, true)]
+        [TestCase("S2", true, true, false)] // 強さが逆なら 2 は禁止でない
+        [TestCase("S3", true, true, true)] // 強さが逆なら 3 が禁止
+        [TestCase("S3", false, true, false)]
+        [TestCase("S8", false, true, true)]
+        [TestCase("S8", false, false, false)] // 8 切りがなければ 8 は禁止でない
+        [TestCase("SA", false, true, false)]
+        public void IsForbiddenFinishCard_ReturnsTrue_ForSpecialCards(
+            string card,
+            bool isReversed,
+            bool isEightCutEnabled,
+            bool expected
+        )
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isEightCutEnabled: isEightCutEnabled,
+                isForbiddenFinishEnabled: true
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.IsForbiddenFinishCard(Card.Parse(card), isReversed, settings)
+            );
+        }
+
+        // 8 切りの数字を変えると、禁止上がりのカードもその数字になる（例: 4 切りなら 4 が禁止で、8 は禁止でない）
+        [TestCase("S4", true)]
+        [TestCase("S8", false)]
+        public void IsForbiddenFinishCard_UsesEightCutRanks(string card, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isEightCutEnabled: true,
+                isForbiddenFinishEnabled: true,
+                eightCutRanks: new[] { CardRank.Four }
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.IsForbiddenFinishCard(Card.Parse(card), false, settings)
+            );
+        }
+
+        // 禁止のカードを含む手は上がりに使えない。スペ 3 返しの♠3 も禁止（スペ 3 返しでなければ♠3 は使える）
+        [TestCase("S5 JK", null, true)]
+        [TestCase("SK SA S2", null, true)]
+        [TestCase("S5 S6 S7", null, false)]
+        [TestCase("S3", "JK", true)]
+        [TestCase("S3", null, false)]
+        public void IsForbiddenFinishPlay_ReturnsTrue_WhenPlayContainsForbiddenCards(
+            string play,
+            string field,
+            bool expected
+        )
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isSpadeThreeReturnEnabled: true,
+                isForbiddenFinishEnabled: true
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.IsForbiddenFinishPlay(
+                    PlayOf(play),
+                    ContextOf(field, settings: settings)
+                )
+            );
+        }
+
+        // 禁止上がりが無効なら、どの手も上がりに使える
+        [Test]
+        public void IsForbiddenFinishPlay_ReturnsFalse_WhenDisabled()
+        {
+            Assert.IsFalse(DaifugoRules.IsForbiddenFinishPlay(PlayOf("JK"), ContextOf()));
+        }
+
+        // 階段の端のジョーカーは、今の強さの向きで一番強くなる補い方で出す（普段は上側、強さが逆なら下側）
+        [TestCase(null, false, CardRank.Six)]
+        [TestCase(null, true, CardRank.Five)]
+        [TestCase("H5 H6 H7", false, CardRank.Six)]
+        [TestCase("H6 H7 H8", true, CardRank.Five)]
+        public void FindPlay_ChoosesStrongestJokerPlacement(
+            string field,
+            bool isReversed,
+            CardRank expectedLowest
+        )
+        {
+            CardPlay play = DaifugoRules.FindPlay(
+                CardNotation.ParseCards("S6 S7 JK"),
+                ContextOf(field, isReversed)
+            );
+
+            Assert.AreEqual(expectedLowest, play.LowestRank);
+        }
+
+        // どの補い方でも場に出せなければ null
+        [Test]
+        public void FindPlay_ReturnsNull_WhenNoJokerPlacementBeatsField()
+        {
+            Assert.IsNull(
+                DaifugoRules.FindPlay(CardNotation.ParseCards("S6 S7 JK"), ContextOf("H6 H7 H8"))
+            );
+        }
+
+        // 出せる手には、ジョーカーの補い方が違う階段を別の手として含める
+        [Test]
+        public void GetLegalPlays_IncludesEachJokerPlacement()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("S6 S7 JK"),
+                ContextOf()
+            );
+
+            CollectionAssert.AreEquivalent(
+                new[] { CardRank.Five, CardRank.Six },
+                plays.Where(play => play.Type == PlayType.Stairs).Select(play => play.LowestRank)
+            );
+        }
+
+        // ジョーカーが 2 枚でも、補い方ごとに別の手として出せる手に含める（抜けを埋める分と端の分を組み合わせる）
+        [TestCase("S6 JK JK", new[] { CardRank.Four, CardRank.Five, CardRank.Six })]
+        [TestCase("S5 S7 JK JK", new[] { CardRank.Four, CardRank.Five })]
+        [TestCase("SA JK JK", new[] { CardRank.Queen, CardRank.King })]
+        public void GetLegalPlays_IncludesEachPlacement_WithTwoJokers(
+            string hand,
+            CardRank[] expectedLowestRanks
+        )
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards(hand),
+                ContextOf("H3 H4 H5" + (hand.Split(' ').Length == 4 ? " H6" : ""))
+            );
+
+            CollectionAssert.AreEquivalent(
+                expectedLowestRanks,
+                plays.Select(play => play.LowestRank)
+            );
+        }
+
+        // ジョーカーが 2 枚でも、場に出す時は今の強さの向きで一番強い補い方を選ぶ
+        [TestCase(false, CardRank.Six)]
+        [TestCase(true, CardRank.Four)]
+        public void FindPlay_ChoosesStrongestPlacement_WithTwoJokers(
+            bool isReversed,
+            CardRank expectedLowest
+        )
+        {
+            // 場が階段なので、複数枚出し（6 の 3 枚）にはならない
+            string field = isReversed ? "H7 H8 H9" : "H3 H4 H5";
+
+            CardPlay play = DaifugoRules.FindPlay(
+                CardNotation.ParseCards("S6 JK JK"),
+                ContextOf(field, isReversed)
+            );
+
+            Assert.AreEqual(PlayType.Stairs, play.Type);
+            Assert.AreEqual(expectedLowest, play.LowestRank);
+        }
+
+        private static readonly DaifugoRuleSettings NumberLock = DaifugoRuleSettings.Basic.With(
+            isNumberLockEnabled: true
+        );
+
+        // 数字縛りになるのは、ジョーカーだけでない複数枚出しどうしで、場の手より今の強さの向きで 1 つ強い数字の場合
+        [TestCase("S5", "S6", false, CardRank.Six)]
+        [TestCase("S5", "S7", false, CardRank.None)]
+        [TestCase("S5 H5", "S6 H6", false, CardRank.Six)]
+        [TestCase("S5 H5", "S6 JK", false, CardRank.Six)]
+        [TestCase("S5", "JK", false, CardRank.None)]
+        [TestCase("S6", "S5", true, CardRank.Five)]
+        [TestCase("S6", "S7", true, CardRank.None)]
+        [TestCase("S3 S4 S5", "S6 S7 S8", false, CardRank.None)] // 階段は数字縛りにならない
+        public void GetNewNumberLock_ReturnsRank_WhenNextRank(
+            string field,
+            string play,
+            bool isReversed,
+            CardRank expected
+        )
+        {
+            CardRank? lockedRank = DaifugoRules.GetNewNumberLock(
+                PlayOf(play),
+                ContextOf(field, isReversed, settings: NumberLock)
+            );
+
+            Assert.AreEqual(expected, lockedRank ?? CardRank.None);
+        }
+
+        // 数字縛り中は、縛られた数字より 1 つ強い数字の手（ジョーカーだけの手を含む）しか出せない
+        [TestCase("S6", CardRank.Six, false, "S7", true)]
+        [TestCase("S6", CardRank.Six, false, "S8", false)]
+        [TestCase("S6", CardRank.Six, false, "JK", true)]
+        [TestCase("S6", CardRank.Six, true, "S5", true)]
+        [TestCase("S6", CardRank.Six, true, "S7", false)]
+        [TestCase("JK", CardRank.Six, false, "S7", true)] // 場がジョーカーでも、縛られた数字の次なら出せる
+        [TestCase("S2", CardRank.Two, false, "JK", false)] // 2 より強い数字はない
+        public void CanBeat_RequiresNextRank_WhenNumberLocked(
+            string field,
+            CardRank lockedRank,
+            bool isReversed,
+            string play,
+            bool expected
+        )
+        {
+            var context = new DaifugoPlayContext(
+                NumberLock,
+                PlayOf(field),
+                isReversed,
+                lockedRank: lockedRank
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CanBeat(PlayOf(play), context));
+        }
+
+        // 1 つ強い数字（強さが逆なら 1 つ弱い数字。端はなし）
+        [TestCase(CardRank.Five, false, CardRank.Six)]
+        [TestCase(CardRank.Two, false, CardRank.None)]
+        [TestCase(CardRank.Five, true, CardRank.Four)]
+        [TestCase(CardRank.Three, true, CardRank.None)]
+        public void GetNextRank_ReturnsNeighborRank(
+            CardRank rank,
+            bool isReversed,
+            CardRank expected
+        )
+        {
+            Assert.AreEqual(expected, DaifugoRules.GetNextRank(rank, isReversed) ?? CardRank.None);
+        }
+
+        // 手の中で、その数字として出したカードの枚数（複数枚出しは枚数、階段は 1 枚、ジョーカーだけの手は 0）
+        [TestCase("S5", CardRank.Five, 1)]
+        [TestCase("S5 H5 JK", CardRank.Five, 3)]
+        [TestCase("S4 S5 S6", CardRank.Five, 1)]
+        [TestCase("S4 JK S6", CardRank.Five, 1)]
+        [TestCase("S6", CardRank.Five, 0)]
+        [TestCase("JK", CardRank.Five, 0)]
+        public void GetRankCount_CountsCardsOfRank(string play, CardRank rank, int expected)
+        {
+            Assert.AreEqual(expected, DaifugoRules.GetRankCount(PlayOf(play), rank));
+        }
+
+        // 階段革命: 革命と階段革命が有効なら、4 枚以上の階段も革命になる
+        [TestCase("S4 S5 S6 S7", true, true, true)]
+        [TestCase("S4 S5 S6 S7 S8", true, true, true)]
+        [TestCase("S4 S5 JK S7", true, true, true)]
+        [TestCase("S4 S5 S6", true, true, false)]
+        [TestCase("S4 S5 S6 S7", false, true, false)] // 階段革命なし
+        [TestCase("S4 S5 S6 S7", true, false, false)] // 革命なし
+        public void CausesRevolution_StairsRevolution(
+            string cards,
+            bool isStairsRevolutionEnabled,
+            bool isRevolutionEnabled,
+            bool expected
+        )
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isRevolutionEnabled: isRevolutionEnabled,
+                isStairsRevolutionEnabled: isStairsRevolutionEnabled
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesRevolution(PlayOf(cards), settings));
+        }
+
+        // 階段革命が有効でも、同じ数字の 4 枚出しは今までどおり革命になる
+        [Test]
+        public void CausesRevolution_GroupStillCausesRevolution_WhenStairsRevolutionEnabled()
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isRevolutionEnabled: true,
+                isStairsRevolutionEnabled: true
+            );
+
+            Assert.IsTrue(DaifugoRules.CausesRevolution(PlayOf("S5 H5 D5 C5"), settings));
+        }
+
+        // 6 戻し: 6 を含む手（ジョーカーで補った 6 も含む。ジョーカーだけの手は含まない）
+        [TestCase("S6", true)]
+        [TestCase("S6 H6", true)]
+        [TestCase("S5 JK S7", true)]
+        [TestCase("S7", false)]
+        [TestCase("JK", false)]
+        public void CausesSixReturn_ReturnsTrue_WhenPlayContainsSix(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(isSixReturnEnabled: true);
+
+            Assert.AreEqual(expected, DaifugoRules.CausesSixReturn(PlayOf(cards), settings));
+        }
+
+        // 6 戻しの数字を変えると、その数字で 6 戻しになり、6 ではならない
+        [TestCase("SK", true)]
+        [TestCase("S6", false)]
+        public void CausesSixReturn_UsesSixReturnRanks(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isSixReturnEnabled: true,
+                sixReturnRanks: new[] { CardRank.King }
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesSixReturn(PlayOf(cards), settings));
+        }
+
+        // 複数の数字の枚数は、数字ごとの枚数の合計（階段は数字ごとに 1 枚、複数枚出しはその枚数。同じ数字を重ねて渡しても 1 回だけ数える）
+        [TestCase("S4 S5 S6 S7", 2)]
+        [TestCase("S7 H7", 2)]
+        [TestCase("S4 JK", 2)]
+        [TestCase("S5", 0)]
+        [TestCase("JK", 0)]
+        public void GetRankCount_WithRanks_SumsCountsOfEachRank(string cards, int expected)
+        {
+            CardRank[] ranks = { CardRank.Four, CardRank.Seven, CardRank.Seven };
+
+            Assert.AreEqual(expected, DaifugoRules.GetRankCount(PlayOf(cards), ranks));
+        }
+
+        // 6 戻しは、ルールが有効な時だけ起きる
+        [Test]
+        public void CausesSixReturn_ReturnsFalse_WhenDisabled()
+        {
+            Assert.IsTrue(
+                DaifugoRules.CausesSixReturn(
+                    PlayOf("S6"),
+                    DaifugoRuleSettings.Basic.With(isSixReturnEnabled: true)
+                )
+            );
+            Assert.IsFalse(DaifugoRules.CausesSixReturn(PlayOf("S6"), DaifugoRuleSettings.Basic));
+        }
+
+        private static readonly DaifugoRuleSettings Sandstorm = DaifugoRuleSettings.Basic.With(
+            isSandstormEnabled: true
+        );
+
+        // 砂嵐: 3 の 3 枚出し（ジョーカーで補ってよい）
+        [TestCase("S3 H3 D3", true)]
+        [TestCase("S3 H3 JK", true)]
+        [TestCase("S3 H3", false)]
+        [TestCase("S3 H3 D3 C3", false)]
+        [TestCase("S4 H4 D4", false)]
+        [TestCase("JK JK JK", false)]
+        public void CausesSandstorm_ReturnsTrue_ForThreeThrees(string cards, bool expected)
+        {
+            Assert.AreEqual(expected, DaifugoRules.CausesSandstorm(PlayOf(cards), Sandstorm));
+        }
+
+        // 砂嵐の数字を変えると、その数字の 3 枚出しで砂嵐になる（4・K にすると 3 では起きない）
+        [TestCase("S4 H4 D4", true)]
+        [TestCase("SK HK JK", true)]
+        [TestCase("S3 H3 D3", false)]
+        public void CausesSandstorm_UsesSandstormRanks(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = Sandstorm.With(
+                sandstormRanks: new[] { CardRank.Four, CardRank.King }
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesSandstorm(PlayOf(cards), settings));
+        }
+
+        // 砂嵐の数字を変えると、場の 3 枚出しには、その数字の 3 枚出しを強さに関係なく出せる
+        [Test]
+        public void CanBeat_AllowsChangedSandstormRanks_OnAnyThreeCardGroup()
+        {
+            DaifugoRuleSettings settings = Sandstorm.With(sandstormRanks: new[] { CardRank.Four });
+
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    PlayOf("S4 H4 D4"),
+                    new DaifugoPlayContext(settings, PlayOf("SA HA DA"))
+                )
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H3 D3"),
+                    new DaifugoPlayContext(settings, PlayOf("SA HA DA"))
+                )
+            );
+        }
+
+        // 砂嵐: 3 枚出しの上には、強さに関係なく出せる（強さが逆の時に、同じ強さの 3 の 3 枚出しの上にも出せる）
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CanBeat_Sandstorm_BeatsAnyGroupOfThree(bool isReversed)
+        {
+            string field = isReversed ? "C3 JK JK" : "S2 H2 D2";
+
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H3 D3"),
+                    ContextOf(field, isReversed, settings: Sandstorm)
+                )
+            );
+            Assert.IsFalse(DaifugoRules.CanBeat(PlayOf("S3 H3 D3"), ContextOf(field, isReversed)));
+        }
+
+        // 砂嵐: 3 枚出し以外（枚数違い・階段）の上には出せない。縛りには従う
+        [Test]
+        public void CanBeat_Sandstorm_FollowsCountTypeAndSuitLock()
+        {
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(PlayOf("S3 H3 D3"), ContextOf("S2 H2", settings: Sandstorm))
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(PlayOf("S3 H3 D3"), ContextOf("C4 C5 C6", settings: Sandstorm))
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H3 D3"),
+                    ContextOf("S2 H2 C2", lockedSuits: "SHC", settings: Sandstorm)
+                )
+            );
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H3 C3"),
+                    ContextOf("S2 H2 C2", lockedSuits: "SHC", settings: Sandstorm)
+                )
+            );
+        }
+
+        // 砂嵐: 出せる手の列挙にも含まれる
+        [Test]
+        public void GetLegalPlays_IncludesSandstorm()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("S3 H3 D3 S4"),
+                ContextOf("S2 H2 D2", settings: Sandstorm)
+            );
+
+            Assert.AreEqual(1, plays.Count);
+            CollectionAssert.AreEqual(CardNotation.ParseCards("S3 H3 D3"), plays[0].Cards);
+        }
+
+        // 救急車: 9 の 2 枚出し（ジョーカーで補ってよい）
+        [TestCase("S9 H9", true)]
+        [TestCase("S9 JK", true)]
+        [TestCase("S9", false)]
+        [TestCase("S9 H9 D9", false)]
+        [TestCase("S8 H8", false)]
+        public void CausesAmbulance_ReturnsTrue_ForTwoNines(string cards, bool expected)
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CausesAmbulance(
+                    PlayOf(cards),
+                    DaifugoRuleSettings.Basic.With(isAmbulanceEnabled: true)
+                )
+            );
+        }
+
+        // 救急車の数字を変えると、その数字の 2 枚出しで救急車になる（7 にすると 9 では起きない）
+        [TestCase("S7 H7", true)]
+        [TestCase("S7 JK", true)]
+        [TestCase("S9 H9", false)]
+        public void CausesAmbulance_UsesAmbulanceRanks(string cards, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isAmbulanceEnabled: true,
+                ambulanceRanks: new[] { CardRank.Seven }
+            );
+
+            Assert.AreEqual(expected, DaifugoRules.CausesAmbulance(PlayOf(cards), settings));
+        }
+
+        // 救急車は強さを無視しない（場の 10 の 2 枚出しには出せない）
+        [Test]
+        public void CanBeat_Ambulance_FollowsStrength()
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(isAmbulanceEnabled: true);
+
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(PlayOf("S9 H9"), ContextOf("S5 H5", settings: settings))
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(PlayOf("S9 H9"), ContextOf("S10 H10", settings: settings))
+            );
+        }
+
+        // 場が流れる手: 8 切り・スペ 3 返し・砂嵐・救急車（それぞれルールが有効な時だけ）
+        [Test]
+        public void CausesFieldClear_ReturnsTrue_ForFieldClearingPlays()
+        {
+            DaifugoRuleSettings all = DaifugoRuleSettings.Basic.With(
+                isEightCutEnabled: true,
+                isSpadeThreeReturnEnabled: true,
+                isSandstormEnabled: true,
+                isAmbulanceEnabled: true
+            );
+            DaifugoRuleSettings none = DaifugoRuleSettings.Basic;
+            CardPlay joker = PlayOf("JK");
+
+            Assert.IsTrue(DaifugoRules.CausesFieldClear(PlayOf("S8"), null, all));
+            Assert.IsTrue(DaifugoRules.CausesFieldClear(PlayOf("S3"), joker, all));
+            Assert.IsTrue(DaifugoRules.CausesFieldClear(PlayOf("S3 H3 D3"), null, all));
+            Assert.IsTrue(DaifugoRules.CausesFieldClear(PlayOf("S9 H9"), null, all));
+            Assert.IsFalse(DaifugoRules.CausesFieldClear(PlayOf("S7"), null, all));
+            Assert.IsFalse(DaifugoRules.CausesFieldClear(PlayOf("S8"), null, none));
+            Assert.IsFalse(DaifugoRules.CausesFieldClear(PlayOf("S3"), joker, none));
+            Assert.IsFalse(DaifugoRules.CausesFieldClear(PlayOf("S3 H3 D3"), null, none));
+            Assert.IsFalse(DaifugoRules.CausesFieldClear(PlayOf("S9 H9"), null, none));
+        }
+
+        private static readonly DaifugoRuleSettings Emperor = DaifugoRuleSettings.Basic.With(
+            isEmperorEnabled: true
+        );
+
+        // エンペラー: ルールが有効な時だけ出せる。エンペラーには、より強いエンペラーでだけ返せる
+        [Test]
+        public void CanBeat_Emperor()
+        {
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(PlayOf("C6 H7 D8 S9"), ContextOf(settings: Emperor))
+            );
+            Assert.IsFalse(DaifugoRules.CanBeat(PlayOf("C6 H7 D8 S9"), ContextOf()));
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    PlayOf("C6 H7 D8 S9"),
+                    ContextOf("S3 H4 D5 C6", settings: Emperor)
+                )
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H4 D5 C6"),
+                    ContextOf("C6 H7 D8 S9", settings: Emperor)
+                )
+            );
+            Assert.IsTrue(
+                DaifugoRules.CanBeat(
+                    PlayOf("S3 H4 D5 C6"),
+                    ContextOf("C6 H7 D8 S9", isReversed: true, settings: Emperor)
+                )
+            );
+            // 4 枚の階段・4 枚出しには出せない
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    PlayOf("C6 H7 D8 S9"),
+                    ContextOf("S3 S4 S5 S6", settings: Emperor)
+                )
+            );
+            Assert.IsFalse(
+                DaifugoRules.CanBeat(
+                    PlayOf("C6 H7 D8 S9"),
+                    ContextOf("S4 H4 D4 C4", settings: Emperor)
+                )
+            );
+        }
+
+        // エンペラー: 出せる手の列挙に含まれる（ルールが有効な時だけ）
+        [Test]
+        public void GetLegalPlays_IncludesEmperor_WhenEnabled()
+        {
+            List<Card> hand = CardNotation.ParseCards("C6 H7 D8 S9 S10");
+
+            IReadOnlyList<CardPlay> emperors = DaifugoRules
+                .GetLegalPlays(hand, ContextOf("S3 H4 D5 C6", settings: Emperor))
+                .ToList();
+            Assert.AreEqual(1, emperors.Count);
+            CollectionAssert.AreEqual(CardNotation.ParseCards("C6 H7 D8 S9"), emperors[0].Cards);
+
+            Assert.IsTrue(
+                DaifugoRules
+                    .GetLegalPlays(hand, ContextOf(settings: Emperor))
+                    .Any(play => play.Type == PlayType.Emperor)
+            );
+            Assert.IsFalse(
+                DaifugoRules
+                    .GetLegalPlays(hand, ContextOf())
+                    .Any(play => play.Type == PlayType.Emperor)
+            );
+        }
+
+        // エンペラー: ジョーカーで抜けている数字を補った手も、出せる手の列挙に含まれる（補い方ごとに別の手）
+        [Test]
+        public void GetLegalPlays_IncludesEmperorWithJoker()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules
+                .GetLegalPlays(CardNotation.ParseCards("C6 H7 D8 JK"), ContextOf(settings: Emperor))
+                .Where(play => play.Type == PlayType.Emperor)
+                .ToList();
+
+            CollectionAssert.AreEquivalent(
+                new[] { CardRank.Five, CardRank.Six },
+                plays.Select(play => play.LowestRank)
+            );
+        }
+
+        // エンペラーは縛りにならない
+        [Test]
+        public void GetNewSuitLock_ReturnsEmpty_ForEmperor()
+        {
+            DaifugoRuleSettings settings = Emperor.With(isSuitLockEnabled: true);
+
+            Assert.AreEqual(
+                0,
+                DaifugoRules
+                    .GetNewSuitLock(
+                        PlayOf("C6 H7 D8 S9"),
+                        ContextOf("S3 H4 D5 C6", settings: settings)
+                    )
+                    .Count
+            );
+        }
+
+        // エンペラーも、8 を含めば 8 切りになる
+        [Test]
+        public void CausesEightCut_ReturnsTrue_ForEmperorContainingEight()
+        {
+            DaifugoRuleSettings settings = Emperor.With(isEightCutEnabled: true);
+
+            Assert.IsTrue(DaifugoRules.CausesEightCut(PlayOf("C6 H7 D8 S9"), settings));
+            Assert.IsFalse(DaifugoRules.CausesEightCut(PlayOf("C3 H4 D5 S6"), settings));
+        }
+
+        // 選んだカードの出し方を全て返す（ジョーカーの補い方ごと。今の強さの向きで強い順）
+        [Test]
+        public void FindPlays_ReturnsAllInterpretations()
+        {
+            List<Card> cards = CardNotation.ParseCards("S6 S7 JK");
+
+            CollectionAssert.AreEqual(
+                new[] { CardRank.Six, CardRank.Five },
+                DaifugoRules.FindPlays(cards, ContextOf()).Select(play => play.LowestRank)
+            );
+            CollectionAssert.AreEqual(
+                new[] { CardRank.Five, CardRank.Six },
+                DaifugoRules
+                    .FindPlays(cards, ContextOf(isReversed: true))
+                    .Select(play => play.LowestRank)
+            );
+            Assert.AreEqual(CardRank.Six, DaifugoRules.FindPlay(cards, ContextOf()).LowestRank);
+        }
+
+        // 場に出せない解釈は返さない
+        [Test]
+        public void FindPlays_ExcludesPlaysThatCannotBeat()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.FindPlays(
+                CardNotation.ParseCards("S6 S7 JK"),
+                ContextOf("H5 H6 H7")
+            );
+
+            Assert.AreEqual(1, plays.Count);
+            Assert.AreEqual(CardRank.Six, plays[0].LowestRank);
+            Assert.AreEqual(
+                0,
+                DaifugoRules
+                    .FindPlays(CardNotation.ParseCards("S6 S7 JK"), ContextOf("H6 H7 H8"))
+                    .Count
+            );
+        }
+
+        // 天変地異になる手札: 10 以下の数字だけ（ジョーカーなし）
+        [TestCase("S3 H5 D10", true)]
+        [TestCase("S3 H5 DJ", false)]
+        [TestCase("S3 H5 JK", false)]
+        [TestCase("", false)]
+        public void CausesCataclysm_ReturnsTrue_WhenAllCardsAreTenOrLower(
+            string hand,
+            bool expected
+        )
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CausesCataclysm(
+                    CardNotation.ParseCards(hand),
+                    DaifugoRuleSettings.Basic.With(isCataclysmEnabled: true)
+                )
+            );
+        }
+
+        // 天変地異の数字を変えると、その数字だけの手札で天変地異になる（3〜5 にすると 10 を含む手札では起きない）
+        [TestCase("S3 H4 D5", true)]
+        [TestCase("S3 H5 D10", false)]
+        public void CausesCataclysm_UsesCataclysmRanks(string hand, bool expected)
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isCataclysmEnabled: true,
+                cataclysmRanks: new[] { CardRank.Three, CardRank.Four, CardRank.Five }
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CausesCataclysm(CardNotation.ParseCards(hand), settings)
+            );
+        }
+
+        // 天変地異が無効なら、10 以下の数字だけの手札でも起きない
+        [Test]
+        public void CausesCataclysm_ReturnsFalse_WhenDisabled()
+        {
+            Assert.IsFalse(
+                DaifugoRules.CausesCataclysm(
+                    CardNotation.ParseCards("S3 H5 D10"),
+                    DaifugoRuleSettings.Basic
+                )
+            );
+        }
+
+        // 同じカードが複数ある山札でも、全縛りでは縛られたスートを全て含む必要がある（♠♥ 縛りに♠♠ は出せない）
+        [TestCase("S6 S6", false)]
+        [TestCase("S6 H6", true)]
+        [TestCase("S6 JK", true)]
+        public void CanBeat_RequiresAllLockedSuits_WithDuplicateCards(string play, bool expected)
+        {
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.CanBeat(PlayOf(play), ContextOf("S5 H5", lockedSuits: "SH"))
+            );
+        }
+
+        // 同じカードが複数ある山札でも、同じスートの 2 枚出しどうしは縛りになる
+        [Test]
+        public void GetNewSuitLock_LocksDuplicateSuits()
+        {
+            CollectionAssert.AreEqual(
+                new[] { CardSuit.Spade },
+                DaifugoRules.GetNewSuitLock(PlayOf("S6 S6"), ContextOf("S5 S5"))
+            );
+        }
+
+        // 禁止上がりの一番強い数字は、あり得るカードの中で一番強い数字（強さが逆なら一番弱い数字）
+        [TestCase("S7", false, true)]
+        [TestCase("S2", false, false)] // 山札にない 2 は関係ない
+        [TestCase("S4", true, true)]
+        [TestCase("S3", true, false)]
+        public void IsForbiddenFinishCard_UsesStrongestRankInDeck(
+            string card,
+            bool isReversed,
+            bool expected
+        )
+        {
+            DaifugoRuleSettings settings = DaifugoRuleSettings.Basic.With(
+                isForbiddenFinishEnabled: true,
+                deck: CardNotation.ParseCards("S4 H4 S5 S6 S7 H7")
+            );
+
+            Assert.AreEqual(
+                expected,
+                DaifugoRules.IsForbiddenFinishCard(Card.Parse(card), isReversed, settings)
+            );
+        }
+
+        // 同じカードが複数ある場合、同じ数字の組は同じカードを区別せず、同じ組み合わせは 1 回だけ返す
+        // （♠5 2 枚と♥5 1 枚なら、♠5 / ♠5 ♠5 / ♥5 / ♠5 ♥5 / ♠5 ♠5 ♥5 の 5 通り）
+        [Test]
+        public void GetLegalPlays_ReturnsEachGroupOnce_WithDuplicateCards()
+        {
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                CardNotation.ParseCards("S5 S5 H5"),
+                new DaifugoPlayContext(DaifugoRuleSettings.Basic)
+            );
+
+            Assert.AreEqual(5, plays.Count);
+            Assert.AreEqual(
+                plays.Count,
+                plays.Select(play => CardNotation.Format(play.Cards)).Distinct().Count()
+            );
+        }
+
+        // 同じ数字のカードがとても多い手札でも、組み合わせを列挙できる
+        // （♠3 ♥3 ♦3 ♣3 を 4 枚ずつ、計 16 枚。カードごとに 0〜4 枚を選ぶので 5^4 - 1 = 624 通り。
+        // 1 枚ずつ区別すると 2^16 - 1 = 65535 通りになる。テストの時間を抑えるため、枚数は少なめにしている）
+        [Test]
+        public void GetLegalPlays_HandlesManySameRankCards()
+        {
+            List<Card> hand = CardNotation.ParseCards("S3 H3 D3 C3").Repeat(4);
+
+            IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(
+                hand,
+                new DaifugoPlayContext(DaifugoRuleSettings.Basic)
+            );
+
+            Assert.AreEqual(624, plays.Count);
+        }
+    }
+}
