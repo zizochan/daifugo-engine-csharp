@@ -8,7 +8,7 @@
 - 1 枚出し・同じ数字の複数枚出し・階段に対応し、ジョーカーはどのカードの代わりにもなる
 - 2 ゲーム目以降の、身分によるカード交換に対応
 - [特殊ルール](#特殊ルール)（8 切り・革命・縛り・11 バック・スペ 3 返し・都落ち・禁止上がり など）や
-  [ローカルルール](#ローカルルール)（5 スキップ・7 渡し・9 リバース・10 捨て・Q ボンバー・数字縛り・下剋上・砂嵐・救急車・天変地異・エンペラー）をルールごとに切り替えられ、
+  [ローカルルール](#ローカルルール)（5 スキップ・7 渡し・9 戻し・9 もらい・K 牧師・9 リバース・10 捨て・Q ボンバー・数字縛り・差の数字縛り（2 数字縛りなど）・下剋上・砂嵐・救急車・天変地異・エンペラー・4 止め・10 返し・7 カウンター・10 封じ・6 バリア）をルールごとに切り替えられ、
   CPU もそのルールに合わせて手を選ぶ
 - CPU には、他のプレイヤーの手札を含まない情報だけを渡す（イカサマをしない）
 - 乱数を差し替えられるため、テストやリプレイで結果を固定できる
@@ -89,7 +89,7 @@ DaifugoGame game = DaifugoGame.StartFirstGame(PlayerCount, random);
 PlayGame(game);
 
 // 2. 前のゲームの結果で 2 ゲーム目を始める
-//    大貧民・貧民は強いカードを自動で渡す。大富豪・富豪が渡すカードを選ぶと、大貧民から始まる
+//    大富豪・富豪が渡すカードを選ぶと、大貧民・貧民の強いカードと交換され、大貧民から始まる
 //    前のゲームと同じルールで続けるので、前のゲームの Settings を渡す
 game = DaifugoGame.StartNextGame(game.GetResult(), game.Settings, random);
 while (game.Phase == DaifugoPhase.Exchanging)
@@ -192,7 +192,7 @@ string text = CardNotation.Format(cards);               // "S3 H3 JK"
 ### 山札
 
 ```csharp
-List<Card> deck = Deck.Create();           // 52 枚＋ジョーカー 1 枚（Deck.Create(jokerCount) で枚数を変えられる）
+List<Card> deck = Deck.Create();           // 52 枚＋ジョーカー 2 枚（Deck.Create(jokerCount) で枚数を変えられる）
 Deck.Shuffle(deck, new DefaultRandomSource());
 ```
 
@@ -267,6 +267,9 @@ IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(hand, context);
 | `IsRevolutionPlay(play)` / `CausesRevolution(play, settings)` | 革命になる手か（同上。`CausesRevolution()` は階段革命が有効なら `IsStairsRevolutionPlay()` も見る） |
 | `IsStairsRevolutionPlay(play)` | 階段革命になる手か（4 枚以上の階段。ルール設定は見ない） |
 | `CausesSixReturn(play, settings)` | 6 戻しになる手か（11 バック中かどうかは見ない。数字は `settings.SixReturnRanks`） |
+| `CausesTenSeal(play, settings)` | 10 封じになる手か（10 封じ中かどうかは見ない。数字は `settings.TenSealRanks`） |
+| `CausesSixBarrier(play, settings)` | 6 バリアになる手か（6 バリア中かどうかは見ない。数字は `settings.SixBarrierRanks`） |
+| `IsTenSealedCard(card, context)` | 10 封じで出せなくなるカードか（ジョーカーと、今の強さの向きで一番強い数字。10 封じ中かどうかは見ない） |
 | `CausesSandstorm(play, settings)` | 砂嵐になる手か（砂嵐が有効な時だけ true。数字は `settings.SandstormRanks`） |
 | `CausesAmbulance(play, settings)` | 救急車になる手か（救急車が有効な時だけ true。数字は `settings.AmbulanceRanks`） |
 | `CausesFieldClear(play, fieldPlay, settings)` | 出すとその場で場が流れる手か（8 切り・スペ 3 返し・砂嵐・救急車） |
@@ -294,7 +297,9 @@ IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(hand, context);
 | `StartFirstGame(playerCount, random)` | ルール設定を省略した版（人数以外は `DaifugoRuleSettings.Default` と同じ）。2 ゲーム目以降は `game.Settings` を `StartNextGame()` に渡す |
 | `FromHands(hands, startPlayer)` | 配る手札を指定して始める（テスト・デバッグ・チュートリアル用。カード交換はしない） |
 
-配り始めのプレイヤーはランダムに決まり、割り切れない分は配り始めに近いプレイヤーが 1 枚多く持ちます。
+山札の枚数が人数で割り切れない時は、余る枚数のカードを配る前にランダムに抜き、全員の手札を同じ枚数にします（`IsEvenDealEnabled`。既定はあり）。
+ジョーカーは抜きません。抜いたカードはそのゲームでは使わず、誰にも見えません（CPU も知らないまま推測します）。例えば既定の 54 枚を 4 人に配る場合は、2 枚抜いて 13 枚ずつになります。
+`With(isEvenDealEnabled: false)` にすると山札を全て配り、割り切れない分は、ランダムに決まる配り始めに近いプレイヤーが 1 枚多く持ちます。
 手札は常に弱い順に並んでいます。
 
 ### ルール設定
@@ -306,7 +311,7 @@ IReadOnlyList<CardPlay> plays = DaifugoRules.GetLegalPlays(hand, context);
 ```csharp
 var settings = DaifugoRuleSettings.Default.With(
     playerCount: 5,
-    deck: Deck.Create(jokerCount: 2),
+    deck: Deck.Create(jokerCount: 1),
     isElevenBackEnabled: false,
     isForbiddenFinishEnabled: false
 );
@@ -318,9 +323,12 @@ game = DaifugoGame.StartNextGame(game.GetResult(), settings, random);
 | メンバー | 内容 |
 | --- | --- |
 | `PlayerCount` | 人数（2 人以上、山札の枚数以下） |
-| `DeckCards` | 山札（既定は `Deck.Create()` = 52 枚＋ジョーカー 1 枚）。同じカードが何枚あってもよい |
+| `DeckCards` | 山札（既定は `Deck.Create()` = 52 枚＋ジョーカー 2 枚）。同じカードが何枚あってもよい |
 | `PossibleCards` | あり得るカード（プレイヤーから見て山札に入っている可能性のあるカード。既定は `DeckCards` と同じ） |
 | `HandCardCount` | 1 人に配る枚数（既定は `DealAllCards`（0）= 山札を全て配る） |
+| `IsEvenDealEnabled` | 山札を全て配る時、人数で割って余る枚数のカードを配る前に抜いて、手札の枚数を揃えるか（既定はあり。ジョーカーは抜かない） |
+| `EvenDealRemovedCardCount` | `IsEvenDealEnabled` で、配る前に抜く枚数（抜かない場合は 0） |
+| `FixedDealCards` | プレイヤーごとの、必ず配るカード（既定はなし。手札の枚数は変わらず、残りはランダムに配る。山札に含まれている必要がある） |
 | `RequiredDeckCardCount` | 配るのに必要な山札の枚数（全て配る場合は人数分、`HandCardCount` を決めた場合は人数 × その枚数）。山札はこれ以上の枚数にする |
 | `StrongestRank` / `WeakestRank` | あり得るカードの中で一番強い数字・一番弱い数字（禁止上がりの「一番強い数字」に使う） |
 | `IsStairsEnabled` | 階段を出せるか（既定はあり） |
@@ -331,20 +339,39 @@ game = DaifugoGame.StartNextGame(game.GetResult(), settings, random);
 | `IsSpadeThreeReturnEnabled` | スペ 3 返しの有無（既定はあり） |
 | `IsDaifugoFallEnabled` | 都落ちの有無（既定はあり） |
 | `IsForbiddenFinishEnabled` | 禁止上がりの有無（既定はあり） |
-| `IsPartialSuitLockEnabled` | 片縛りの有無（既定はなし。縛りが有効な時だけ使う） |
+| `IsPartialSuitLockEnabled` | 片縛りの有無（既定はなし。縛りの動きも含むので、これだけでも使える） |
+| `IsColorLockEnabled` | 色縛り（同じ色の組み合わせの手が続くと、その色しか出せない）の有無（既定はなし） |
 | `IsPassLockoutEnabled` | パスしたら、場が流れるまで出せないか（既定はあり） |
-| `IsFiveSkipEnabled` / `IsSevenPassEnabled` / `IsNineReverseEnabled` / `IsTenDiscardEnabled` / `IsQueenBomberEnabled` | 5 スキップ・7 渡し・9 リバース・10 捨て・Q ボンバーの有無（既定はなし） |
+| `IsForcedPlayEnabled` | パス禁止（出せる手がある時は必ず出す）の有無（既定はなし） |
+| `FieldCount` | カードを出す場の数（既定は 1。「場を複数にする」を参照） |
+| `IsHandRotationEnabled` | 手札の回し渡し（場が流れるたびに、全員がランダムな 1 枚を次のプレイヤーに渡す）の有無（既定はなし） |
+| `IsParityFieldEnabled` | 偶奇場（奇数だけの場と偶数だけの場が、場が流れるたびに入れ替わる）の有無（既定はなし） |
+| `IsDaifugoLeewayEnabled` | 大富豪の余裕（前のゲームの大富豪は、最初の手番で必ずパスする）の有無（既定はなし） |
+| `IsCardCountRankingEnabled` | 残り枚数で順位（誰かが上がったらゲームが終わり、残りは手札の枚数で順位を付ける）の有無（既定はなし） |
+| `RandomRevolutionStepPercent` | 勝手に革命（出したカードに関係なく、ランダムに革命が起きる）の、手番ごとの確率の上げ幅（%。0〜100。既定は 0 で、起きない） |
+| `IsFiveSkipEnabled` / `IsSevenPassEnabled` / `IsNineReturnEnabled` / `IsNineDemandEnabled` / `IsPassAroundEnabled` / `IsNineReverseEnabled` / `IsTenDiscardEnabled` / `IsQueenBomberEnabled` | 5 スキップ・7 渡し・9 戻し・9 もらい・K 牧師・9 リバース・10 捨て・Q ボンバーの有無（既定はなし） |
 | `IsNumberLockEnabled` | 数字縛りの有無（既定はなし） |
+| `IsStepNumberLockEnabled` | 差の数字縛り（2 数字縛りなど）の有無（既定はなし） |
+| `StepNumberLockSteps` | 差の数字縛りになる差（1〜12。複数指定できる。既定は 2 だけ） |
 | `IsGekokujoEnabled` | 下剋上の有無（既定はなし） |
-| `IsStairsRevolutionEnabled` | 階段革命の有無（既定はなし。革命が有効な時だけ使う） |
+| `IsStairsRevolutionEnabled` | 階段革命の有無（既定はなし。革命が無効でも使える。階段が無効なら起きない） |
+| `IsUprisingEnabled` | 一揆（前のゲームの大貧民は、同じ数字の 3 枚以上で革命を起こせる）の有無（既定はなし。革命が無効でも使える） |
 | `IsSixReturnEnabled` | 6 戻しの有無（既定はなし） |
 | `IsSandstormEnabled` / `IsAmbulanceEnabled` / `IsCataclysmEnabled` / `IsEmperorEnabled` | 砂嵐・救急車・天変地異・エンペラーの有無（既定はなし） |
-| `DaifugoExchangeCardCount` / `FugoExchangeCardCount` | カード交換で渡す枚数（既定は 2 枚・1 枚。0 なら交換しない。身分が下のプレイヤーの手札より多い場合は、手札の枚数だけ渡し合う） |
+| `IsFourStopEnabled` / `IsTenReturnEnabled` / `IsSevenCounterEnabled` | 4 止め・10 返し・7 カウンターの有無（既定はなし。8 切りが有効な時だけ使う） |
+| `IsTenSealEnabled` | 10 封じの有無（既定はなし） |
+| `IsSixBarrierEnabled` | 6 バリアの有無（既定はなし） |
+| `IsLuckySevenEnabled` / `IsAssassinationEnabled` / `IsQueenUnlockEnabled` | ラッキーセブン・暗殺・Q 解きの有無（既定はなし） |
+| `IsJokerClaimEnabled` / `IsAceRotationEnabled` / `IsKingPickupEnabled` / `IsFourBlastEnabled` | ジョーカー請求・A 回し・K 拾い・4 爆破の有無（既定はなし） |
+| `DaifugoExchangeCardCount` / `FugoExchangeCardCount` | カード交換で渡す枚数（既定は 2 枚・1 枚。0 なら交換しない。手札より多い場合は、手札の枚数だけ渡し合う） |
+| `IsExchangeReceiveFirstEnabled` | カード交換で、大富豪・富豪が先にカードを受け取ってから、渡すカードを選ぶか（既定はなし = 元の手札から選んだ後に、同時に交換する） |
+| `IsReverseExchangeEnabled` | 逆のカード交換（大富豪・富豪が一番強いカードを渡し、大貧民・貧民が渡すカードを選ぶ）の有無（既定はなし） |
+| `UnexchangeableCards` | カード交換で渡せないカード（既定はなし。強いカードを自動で渡す側は、これを飛ばして渡す） |
 | `FirstGameStart` | 1 ゲーム目の最初の手番（`DaifugoFirstGameStart`: `StartCardHolder` = `StartCard` を持っているプレイヤー（既定）、`Random` = ランダム） |
 | `StartCard` | 最初の手番を決めるカード（既定は♦3。どのカードでもよい。例: `With(startCard: Card.Parse("C3"))` で♣3） |
-| `NextGameStart` | 2 ゲーム目以降の最初の手番（`DaifugoNextGameStart`: `Daihinmin` = 大貧民（既定）、`Daifugo` = 大富豪、`SameAsFirstGame` = 1 ゲーム目と同じ決め方。カードで決める場合は、カード交換の後に持っているプレイヤー） |
-| `Default` | 既定の設定（4 人、ジョーカー 1 枚、階段・特殊ルールあり（片縛り・階段革命・6 戻しと、ローカルルールはなし）、パスしたら場が流れるまで出せない、1 ゲーム目は♦3・2 ゲーム目以降は大貧民から） |
-| `Basic` | 基本ルールだけの設定（4 人、ジョーカー 1 枚、階段あり、特殊ルール全てなし、パスしても次の手番で出せる。最初の手番は `Default` と同じ）。`Basic.With(...)` で一部だけ有効にできる |
+| `NextGameStart` | 2 ゲーム目以降の最初の手番（`DaifugoNextGameStart`: `Daihinmin` = 大貧民（既定）、`Daifugo` = 大富豪、`SameAsFirstGame` = 1 ゲーム目と同じ決め方。カードで決める場合は、カード交換の後に持っているプレイヤー、`Random` = ランダム） |
+| `Default` | 既定の設定（4 人、ジョーカー 2 枚、手札の枚数を揃えて配る、階段・特殊ルールあり（片縛り・階段革命・6 戻しと、ローカルルールはなし）、パスしたら場が流れるまで出せない、1 ゲーム目は♦3・2 ゲーム目以降は大貧民から） |
+| `Basic` | 基本ルールだけの設定（4 人、ジョーカー 2 枚、手札の枚数を揃えて配る、階段あり、特殊ルール全てなし、パスしても次の手番で出せる。最初の手番は `Default` と同じ）。`Basic.With(...)` で一部だけ有効にできる |
 
 始めたゲームの設定は `DaifugoGame.Settings` で読めます。
 `Equals()` は全ての項目が同じ時に true を返します（保存しておいた設定と比べる時などに使えます）。
@@ -352,7 +379,7 @@ game = DaifugoGame.StartNextGame(game.GetResult(), settings, random);
 
 ### 山札・配る枚数を変える
 
-山札は、利用する側で `Card` のリストとして自由に作り、`With(deck: ...)` で渡します（指定しなければ、通常の 52 枚＋ジョーカー 1 枚です）。
+山札は、利用する側で `Card` のリストとして自由に作り、`With(deck: ...)` で渡します（指定しなければ、通常の 52 枚＋ジョーカー 2 枚です）。
 山札を作る時は、`Deck.Create()` に `DeckExtensions` の関数（どれも新しいリストを返します）や LINQ を組み合わせます。
 
 | 関数 | 内容 |
@@ -395,11 +422,14 @@ DaifugoRuleSettings removedTen = settings.With(
 - `possibleCards` は、プレイヤーから見て山札に入っている可能性のあるカードです。省略すると山札と同じになります。山札を全て含んでいる必要があります
 - `deck` を指定して `possibleCards` を省略すると、あり得るカードは新しい山札と同じになります
 - `DaifugoPlayerView.Settings` では、`DeckCards` も `PossibleCards` と同じになります（伏せて抜いたカードは CPU にも見えません）
+  また、`FixedDealCards` は空になります（他のプレイヤーに必ず配ったカードは見えません）
 - 階段・エンペラーは、本来の数字の並びで続いている必要があります（A〜5 の山札では 5 と A は続きません）。ジョーカーは山札にない数字の代わりにもなります
-- 1 ゲーム目の最初の手番を決めるカード（♦3 など）を誰も持っていない場合は、一番弱いカード（強さが同じならスートの順）を持っているプレイヤーから始めます。複数のプレイヤーが持っている場合は、その中からランダムに決めます
+- 1 ゲーム目の最初の手番を決めるカード（♦3 など）を誰も持っていない場合（配る前に抜かれた場合も含む）は、一番弱いカード（強さが同じならスートの順）を持っているプレイヤーから始めます。複数のプレイヤーが持っている場合は、その中からランダムに決めます
+- 抜く枚数を人数で割り切れるように決めなくても、`IsEvenDealEnabled` が有効なら、残りの余りも配る前に抜かれます。`handCardCount` を決めた場合は元々同じ枚数になるので、何もしません
+- ジョーカー以外のカードが余りの枚数より少ない山札では、揃えられないため抜かずに配ります
 - 山札の枚数は `RequiredDeckCardCount` 以上にする必要があります。伏せて抜ける枚数は `DeckCards.Count - RequiredDeckCardCount` までです
 - Q ボンバーで指定する数字の数は、数字の種類の数（`Card.NumberRanks.Count` = 13）までです
-- 配った時の手札は `MaxInitialHandCardCount`（56 枚）までです（CPU が手札の分け方を探せる枚数に合わせた上限）。カード交換・7 渡しで受け取って 64 枚を超えた場合も CPU は動きますが、その間は手札の見積もりが簡易になります（同じ数字ごとにまとめるだけ）
+- 配った時の手札は `MaxInitialHandCardCount`（56 枚）までです（CPU が手札の分け方を探せる枚数に合わせた上限）。カード交換・7 渡し・9 戻しで受け取って 64 枚を超えた場合も CPU は動きますが、その間は手札の見積もりが簡易になります（同じ数字ごとにまとめるだけ）
 
 ### 特殊カードの数字を変える
 
@@ -413,14 +443,28 @@ DaifugoRuleSettings removedTen = settings.With(
 | `SixReturnRanks` | 6 戻し（6） |
 | `FiveSkipRanks` | 5 スキップ（5） |
 | `SevenPassRanks` | 7 渡し（7） |
+| `NineReturnRanks` | 9 戻し（9） |
+| `NineDemandRanks` | 9 もらい（9） |
+| `PassAroundRanks` | K 牧師（K） |
 | `NineReverseRanks` | 9 リバース（9） |
 | `TenDiscardRanks` | 10 捨て（10） |
 | `QueenBomberRanks` | Q ボンバー（Q） |
 | `SandstormRanks` | 砂嵐（3）。この数字の 3 枚出しで起きる |
 | `AmbulanceRanks` | 救急車（9）。この数字の 2 枚出しで起きる |
 | `CataclysmRanks` | 天変地異（3〜10）。配った時の大貧民の手札が、この数字だけ（ジョーカーなし）なら起きる |
+| `FourStopRanks` | 4 止め（4）。この数字を、出た 8 の枚数の 2 倍そろえて出す |
+| `TenReturnRanks` | 10 返し（10）。この数字を、出た 8 と同じスート・同じ枚数そろえて出す |
+| `TenSealRanks` | 10 封じ（10） |
+| `SixBarrierRanks` | 6 バリア（6） |
+| `LuckySevenRanks` | ラッキーセブン（7）。この数字のちょうど 3 枚出しで起きる |
+| `QueenUnlockRanks` | Q 解き（Q） |
+| `JokerClaimRanks` | ジョーカー請求（4）。この数字の枚数だけジョーカーを請求する |
+| `AceRotationRanks` | A 回し（A）。この数字の枚数だけ渡す |
+| `KingPickupRanks` | K 拾い（K）。この数字の枚数だけ取る。この数字のカードは捨て札から取らない |
+| `FourBlastRanks` | 4 爆破（4）。この数字の枚数だけ捨てる |
 
-スペ 3 返しで返せるカード（`SpadeThreeReturnCards`、既定は♠3）と、最初の手番を決めるカード（`StartCard`、既定は♦3）も、同じように変えられます。
+スペ 3 返しで返せるカード（`SpadeThreeReturnCards`、既定は♠3）、7 カウンターで出せるカード（`SevenCounterCards`、既定は♦7）と、
+最初の手番を決めるカード（`StartCard`、既定は♦3）も、同じように変えられます。
 
 ```csharp
 // 8 切りの代わりに 4 切り
@@ -445,6 +489,33 @@ DaifugoRuleSettings strictCataclysm = DaifugoRuleSettings.Default.With(
 - 11 バック中に 11 バックの数字を出しても、11 バックのままです
 - 空のリストを指定すると、その効果は起きません。指定できるのは 3〜2 の数字だけです（スペ 3 返しのカードには、ジョーカーは指定できません）
 
+### 場を複数にする
+
+`FieldCount` を 2 以上にすると、手番のプレイヤーは好きな場を 1 つ選んで出します。
+
+```csharp
+DaifugoRuleSettings settings = DaifugoRuleSettings.Default.With(fieldCount: 2);
+DaifugoGame game = DaifugoGame.StartFirstGame(settings, new DefaultRandomSource());
+var cpu = new DaifugoCpuStrategy();
+
+int player = game.CurrentPlayer;
+DaifugoMoveEvaluation move = cpu.ChooseMove(DaifugoPlayerView.CreateForAllFields(game, player));
+DaifugoActionResult result = move.IsPass
+    ? game.Pass(player)
+    : game.Play(player, move.Play, move.Field);
+
+CardPlay secondFieldPlay = game.Fields[1].Play; // 2 つ目の場に出ているカード（空なら null）
+```
+
+- 場に出したカードが、出したプレイヤーの次の手番まで残っていたら、その場が流れます（1 周の間、誰も重ねなかった場合）。流れた場は `DaifugoActionResult.ClearedFields` で読めます
+- 縛り・11 バックや、8 切りなどで場が流れることは、場ごとに独立します。革命は全ての場に効きます
+- 8 切りなどで続けて出す時、もう一方の場に残っている自分のカードには重ねられません
+- パスしても、次の手番でまた出せます（`IsPassLockoutEnabled` は使いません）。パスできないのは、全ての場が空の時だけです
+- `GetLegalPlays` / `FindPlay` / `FindPlays` / `Play` / `IsForbiddenFinish` は、最後の引数 `field` で場を指定します（省略すると最初の場）。
+  `FieldPlay` や `PlayContext` などは最初の場の状態なので、`Fields` と `GetPlayContext(field)` を使ってください
+- 9 リバースとは一緒に使えません（`With()` で例外になります）
+- 同梱の CPU は、場ごとに別々に考えて、一番良い手を選びます（場をまたぐ読みはしません）
+
 ### 状態を読む
 
 | メンバー | 内容 |
@@ -455,15 +526,22 @@ DaifugoRuleSettings strictCataclysm = DaifugoRuleSettings.Default.With(
 | `GetHand(player)` | 手札（弱い順） |
 | `IsFinished(player)` / `ActivePlayerCount` | 上がったか・まだ上がっていないプレイヤーの数 |
 | `FinishOrder` | 上がった順のプレイヤー番号（先頭が 1 位） |
-| `PlayedCards` | このゲームで場に出たカード（出た順。10 捨て・Q ボンバーで捨てたカードも含む） |
+| `PlayedCards` | このゲームで場に出たカード（出た順。10 捨て・Q ボンバー・4 爆破・ラッキーセブンで捨てたカードも含み、K 拾いで取られたカードは除く） |
 | `PassedPlayers` | 場が流れてからパスしたプレイヤー（パスした順。パスの後に出したプレイヤーは除く。5 スキップで飛ばされたプレイヤーも含む）。場が流れると空になる |
-| `LockedRank` / `IsNumberLocked` | 数字縛りで、場の手が表す数字（縛られていなければ null） |
+| `LockedSuits` / `LockedColors` | 縛られているスート・色縛りで縛られている色の組み合わせ（縛られていなければ空） |
+| `LockedRank` / `IsNumberLocked` | 数字縛り・差の数字縛りで、場の手が表す数字（縛られていなければ null） |
+| `LockedRankStep` | 次に出せる数字との差（数字縛りは 1、差の数字縛りは `StepNumberLockSteps` のうち縛りになった時の差。縛られていなければ 0） |
+| `IsTenSealed` | 10 封じ中か（場が流れるまで、一番強い数字とジョーカーを含む手を出せない） |
+| `IsSixBarrier` | 6 バリア中か（場が流れるまで、出した手の特殊カードの効果が起きない） |
 | `IsTurnOrderReversed` | 9 リバースで、手番の回る向きが逆か（番号の大きい順に回る） |
-| `PendingChoice` | 7 渡し・10 捨て・Q ボンバーで、出したプレイヤーが選ぶのを待っていること（なければ null） |
+| `PendingChoice` | 7 渡し・9 戻し・10 捨て・Q ボンバー・9 もらいで出したプレイヤーが、K 牧師で全員が 1 人ずつ、4 止め・10 返し・7 カウンターで返せるプレイヤーが、4 爆破で場を取ったプレイヤーが、選ぶのを待っていること（なければ null） |
+| `IsPassRequired(player)` | 大富豪の余裕で、player がまだ最初の手番を終えていないか（true なら、手番が来てもパスするしかない） |
 | `PreviousResult` | 前のゲームの結果（1 ゲーム目は null） |
 | `IsCataclysm` | 天変地異で、カード交換の代わりに大貧民と大富豪の手札を全て入れ替えたか |
 | `History` | このゲームで行われた操作の結果（`DaifugoActionResult`。出した・パスした・選んだ順。カード交換は `ExchangeRecords`） |
 | `Clone()` | 今の状態をそのまま写した、別のゲームを作る（複製を進めても元のゲームは変わらない） |
+| `SetHand(player, cards)` | プレイヤーの手札を差し替える（テスト・デバッグ用。手番・場などはそのまま。上がったプレイヤーは不可） |
+| `SetCurrentPlayer(player)` | 手番を変える（テスト・デバッグ用。場などはそのまま。プレイ中以外・選ぶのを待っている間・上がったプレイヤーは不可） |
 | `PlayContext` | 今の場の状況（`DaifugoRules` に渡す `DaifugoPlayContext`） |
 | `GetResult()` | このゲームの結果（`Finished` になる前は null） |
 
@@ -474,39 +552,60 @@ DaifugoRuleSettings strictCataclysm = DaifugoRuleSettings.Default.With(
 | `GetLegalPlays(player)` | 今出せる手（手番でなければ空） |
 | `FindPlay(player, cards)` | 選んだカードを今出せる場合は、その出し方を返す（出せない場合は null） |
 | `FindPlays(player, cards)` | 選んだカードを今出せる出し方を全て返す（ジョーカーの補い方を選ばせる場合に使う。出せない場合は空） |
-| `CanPass(player)` | パスできるか（自分の手番で、場にカードが出ている時だけ） |
+| `CanPass(player)` | パスできるか（自分の手番で、場にカードが出ている時だけ。偶奇場で出せる手がない時と、大富豪の余裕で必ずパスする手番は、場が空でもパスできる。パス禁止（`IsForcedPlayEnabled`）の場合は、さらに出せる手がない時だけ） |
 | `Play(player, cards)` / `Play(player, play)` | カードを出す |
 | `Pass(player)` | パスする |
 | `GiveCards(player, cards)` | 7 渡しで、次のプレイヤーに渡すカードを選ぶ（`PendingChoice.Count` 枚） |
+| `ReturnCards(player, cards)` | 9 戻しで、前のプレイヤーに渡すカードを選ぶ（`PendingChoice.Count` 枚） |
+| `PassAroundCards(player, cards)` | K 牧師で、次のプレイヤーに渡すカードを選ぶ（`PendingChoice.Count` 枚。全員が選び終わってから同時に渡す） |
 | `DiscardCards(player, cards)` | 10 捨てで、捨てるカードを選ぶ（`PendingChoice.Count` 枚） |
 | `BombRanks(player, ranks)` | Q ボンバーで、全員が捨てる数字を選ぶ（重ならない `PendingChoice.Count` 個） |
-| `ResolveChoice(player, answer)` | 選ぶのを待っていること（`PendingChoice`）に、選んだもの（`DaifugoChoiceAnswer`）を渡す。種類に応じて上の 3 つと同じことをする |
+| `DemandCards(player, target, rank)` | 9 もらいで、カードをもらう相手と数字（ジョーカーなら `CardRank.None`）を選ぶ |
+| `GetDemandTargets(player)` | 9 もらいで、player がもらう相手に選べるプレイヤー（他の、まだ上がっていなくて手札が残っているプレイヤー） |
+| `CounterEightCut(player, cards)` | 4 止め・10 返し・7 カウンターで、8 切りを返すカードを出す（空なら出さない） |
+| `GetEightCutCounters(player)` | 4 止め・10 返し・7 カウンターで、player が今出せる手（player が選ぶのを待っている時だけ） |
+| `BlastCards(player, cards)` | 4 爆破で、捨てるカードを選ぶ（`PendingChoice.Count` 枚。選ぶのは場を取ったプレイヤー） |
+| `ResolveChoice(player, answer)` | 選ぶのを待っていること（`PendingChoice`）に、選んだもの（`DaifugoChoiceAnswer`）を渡す。種類に応じて上の 8 つと同じことをする |
+| `Retire(player)` | リタイアする（途中で抜ける）。手番のプレイヤー（選ぶのを待っている間は、選ぶプレイヤー）だけができる |
 
-`Play()` / `Pass()` / `GiveCards()` / `DiscardCards()` / `BombRanks()` / `ResolveChoice()` は、結果を `DaifugoActionResult` で返します。ゲーム側で演出の順番を決めるのに使ってください。
+`Play()` / `Pass()` / `GiveCards()` / `ReturnCards()` / `DiscardCards()` / `BombRanks()` / `DemandCards()` / `PassAroundCards()` / `CounterEightCut()` / `BlastCards()` / `ResolveChoice()` / `Retire()` は、結果を `DaifugoActionResult` で返します。ゲーム側で演出の順番を決めるのに使ってください。
 
-7 渡し・10 捨て・Q ボンバーが起きると、`Play()` の結果の `PendingChoice`（`DaifugoGame.PendingChoice` と同じ）に、選ぶこと（`DaifugoPendingChoice`）が入ります。
-`Kind`（`GiveCards` / `DiscardCards` / `BombRanks`）・`Player`・`Count`（枚数・数字の数）・`Receiver`（7 渡しで受け取るプレイヤー）を持ちます。
-選び終わるまで手番は進まず（`CurrentPlayer` は選ぶプレイヤーのまま。`Play()` / `Pass()` はできない）、
-選ぶと続きが進みます。7 と 10 を両方含む手（階段など）は、7 渡し → 10 捨て → Q ボンバーの順に選びます。
+7 渡し・9 戻し・10 捨て・Q ボンバー・9 もらいが起きると、`Play()` の結果の `PendingChoice`（`DaifugoGame.PendingChoice` と同じ）に、選ぶこと（`DaifugoPendingChoice`）が入ります。
+`Kind`（`GiveCards` / `ReturnCards` / `DiscardCards` / `BombRanks` / `DemandCards` / `PassAroundCards` / `EightCutCounter` / `BlastCards`）・`Player`（選ぶプレイヤー）・`Count`（枚数・数字の数）・`Receiver`（7 渡し・9 戻し・K 牧師で受け取るプレイヤー）を持ちます。
+選び終わるまで手番は進まず（`CurrentPlayer` はカードを出したプレイヤーのまま。`Play()` / `Pass()` はできない）、
+選ぶと続きが進みます。7 と 10 を両方含む手（階段など）は、7 渡し → 9 戻し → 10 捨て → Q ボンバー → 9 もらいの順に選びます。
 選ぶ途中で手札がなくなった場合、残りは選びません。
+[K 牧師](#ローカルルール)が起きた場合は、その後に、まだ上がっていない全員が、出したプレイヤーから手番の回る順に 1 人ずつ選びます
+（`PassAroundCards`。選ぶプレイヤーは `PendingChoice.Player` で読んでください）。選んだカードは全員が選び終わるまで手札に残り、最後に同時に渡します
+（`DaifugoActionEvent.CardsPassedAround`、誰が誰に何を渡したかは `RotatedCards`）。
+8 切りを [4 止め・10 返し・7 カウンター](#ローカルルール)で返せるプレイヤーがいる場合は、その後に、返せるプレイヤーが手番の回る順に 1 人ずつ選びます
+（`EightCutCounter`。`Player` はカードを出したプレイヤーと違うので、選ぶプレイヤーは `PendingChoice.Player` で読んでください）。
+[4 爆破](#ローカルルール)は、場が流れた後に、場を取ったプレイヤーが選びます（`BlastCards`）。カードを出した時だけでなく、`Pass()` の結果でも待つことがあります。
+
+`Retire()` は、時間切れや通信の切断などで、途中で抜ける場合に使います（いつ抜けるかは利用側で決めてください）。
+リタイアしたプレイヤーは、手札を残したまま抜けて（手番も回らない）、反則上がりと同じく、ゲームが終わると最下位側の順位になります
+（反則上がりと合わせて、先に抜けたプレイヤーから最下位、その 1 つ上…の順）。上がりには数えないので、都落ち・下剋上のきっかけにはなりません。
+選ぶのを待っている間にリタイアすると、残りは選ばずに（4 止め・10 返し・7 カウンターは出さずに）続きが進みます。
+リタイアしたプレイヤーは `DaifugoGame.RetiredPlayers` で読みます。
 
 CPU に選ばせる場合は、`ChoosePendingChoice()` が返す `DaifugoChoiceAnswer` をそのまま `ResolveChoice()` に渡します
 （選ぶことの種類が増えても、このコードは変わりません）。
-人が選ぶ場合は `DaifugoChoiceAnswer.FromCards(cards)` / `FromRanks(ranks)` で作って渡すか、`GiveCards()` などを直接呼びます。
+人が選ぶ場合は `DaifugoChoiceAnswer.FromCards(cards)` / `FromRanks(ranks)` / `Pass()`（4 止め・10 返し・7 カウンターを出さない）で作って渡すか、`GiveCards()` などを直接呼びます。
 
 ```csharp
 DaifugoActionResult result = game.Play(player, play);
 while (game.PendingChoice != null)
 {
-    DaifugoPlayerView view = DaifugoPlayerView.Create(game, player);
-    result = game.ResolveChoice(player, cpu.ChoosePendingChoice(view));
+    int chooser = game.PendingChoice.Player;
+    DaifugoPlayerView view = DaifugoPlayerView.Create(game, chooser);
+    result = game.ResolveChoice(chooser, cpu.ChoosePendingChoice(view));
 }
 ```
 
 | メンバー | 内容 |
 | --- | --- |
 | `Player` | 操作したプレイヤー |
-| `Play` / `IsPass` | 出したカード（パス・選んだ結果の場合は null）・パスか（選んだ結果はパスではない） |
+| `Play` / `IsPass` | 出したカード（パス・選んだ結果・リタイアの場合は null）・パスか（選んだ結果・リタイアはパスではない） |
 | `Events` | この操作で起きたこと（`DaifugoActionEvent`。起きた順） |
 | `Has(actionEvent)` | この操作で actionEvent が起きたか |
 | `IsPlayerFinished` | この操作で上がったか（`Has(DaifugoActionEvent.PlayerFinished)` と同じ） |
@@ -520,28 +619,55 @@ while (game.PendingChoice != null)
 | `PendingChoice` | 次に選ぶのを待っていること（なければ null。この時 `NextPlayer` は選ぶプレイヤー） |
 | `ResolvedChoice` / `ChosenCards` / `ChosenRanks` | 選んだ結果の場合の、選んだこと・選んだカード（渡した・捨てた）・選んだ数字 |
 | `BombedCards` | Q ボンバーで捨てたカード（プレイヤー番号ごと） |
+| `RotatedCards` | 手札の回し渡し・A 回し・K 牧師で渡したカード（`Giver`・`Receiver`・`Cards`。起きなければ空） |
+| `PickedCards` | K 拾いで取ったカード（プレイヤー番号ごと。起きなければ空） |
+| `JokerClaimRecord` | ジョーカー請求で渡したジョーカー（`Giver` が次のプレイヤー、`Receiver` が出したプレイヤー。起きなければ null） |
+| `DemandRecord` | 9 もらいで渡したカード（`Giver` が選ばれた相手、`Receiver` が選んだプレイヤー。`DemandCards()` の結果でなければ null） |
+| `DiscardedHandCards` | ラッキーセブンで捨てた残りの手札（起きなければ空） |
+| `Field` / `ClearedFields` | カードを出した場の番号と、この操作で流れた場の番号（[場を複数にする](#場を複数にする)） |
 
 `DaifugoActionEvent` は次のとおりです。特殊ルールが増えた時は、ここに項目が増えます。
 
 | 値 | 起きること |
 | --- | --- |
 | `SuitLockStarted` | 縛りになった（同時に場が流れた場合・ゲームが終わった場合は起きない） |
+| `ColorLockStarted` | 色縛りになった（同時にスートで縛られた場合・場が流れた場合・ゲームが終わった場合は起きない） |
 | `SpadeThreeReturn` | スペ 3 返し |
 | `EightCut` | 8 切り |
 | `Sandstorm` | 砂嵐 |
 | `Ambulance` | 救急車 |
+| `LuckySeven` | ラッキーセブン（残りの手札は `DiscardedHandCards`） |
+| `Assassination` | 暗殺（場は流れない） |
+| `QueenUnlock` | Q 解きで、縛りがなくなった（縛られていた時だけ） |
 | `RevolutionToggled` | 革命（階段革命を含む。革命中なら革命返し） |
+| `Uprising` | 一揆（革命中なら元に戻る。革命になる手の時は `RevolutionToggled` だけが起きる） |
+| `RandomRevolution` | 勝手に革命（出したカードに関係なく起きる革命。革命中なら元に戻る。`RevolutionToggled` と同時に起きると、操作する前の強さに戻る） |
 | `ElevenBackStarted` | 11 バックになった（同時に場が流れた場合・ゲームが終わった場合は起きない） |
 | `SixReturn` | 6 戻しで、11 バックが終わった（同時に場が流れた場合・ゲームが終わった場合は起きない） |
 | `NumberLockStarted` | 数字縛りになった（同時に場が流れた場合・ゲームが終わった場合は起きない） |
+| `StepNumberLockStarted` | 差の数字縛りになった（同時に場が流れた場合・ゲームが終わった場合は起きない） |
+| `SixBarrierStarted` | 6 バリアになった（6 バリア中に 6 を出した場合・同時に場が流れた場合・ゲームが終わった場合は起きない） |
+| `TenSealStarted` | 10 封じになった（10 封じ中に 10 を出した場合・同時に場が流れた場合・ゲームが終わった場合は起きない） |
 | `NineReverse` | 9 リバースで、手番の回る向きが変わった |
-| `SevenPass` / `TenDiscard` / `QueenBomber` | 7 渡し・10 捨て・Q ボンバーで、選ぶことになった（`PendingChoice` で選ぶ） |
+| `SevenPass` / `NineReturn` / `TenDiscard` / `QueenBomber` / `NineDemand` | 7 渡し・9 戻し・10 捨て・Q ボンバー・9 もらいで、選ぶことになった（`PendingChoice` で選ぶ） |
+| `PassAround` | K 牧師で、全員が渡すカードを選ぶことになった（`PendingChoice` で 1 人ずつ選ぶ） |
+| `CardsPassedAround` | K 牧師で、全員が選んだカードを同時に渡した（`RotatedCards`） |
+| `EightCutCounterChance` | 8 切りを 4 止め・10 返し・7 カウンターで返せるプレイヤーがいて、選ぶことになった（`PendingChoice` で選ぶ） |
+| `FourStop` / `TenReturn` / `SevenCounter` | 4 止め・10 返し・7 カウンターをした（出したカードは `ChosenCards`）。7 カウンターで場が流れなくなった場合、8 切りで起きなかった縛りなどがここで起きる |
 | `FiveSkip` | 5 スキップで、プレイヤーを飛ばした（`SkippedPlayers`） |
 | `PlayerFinished` | 操作したプレイヤーが上がった |
 | `ForbiddenFinish` | 反則上がり |
+| `PlayerRetired` | 操作したプレイヤーがリタイアした |
 | `Gekokujo` | 下剋上（その場でゲームが終わる） |
+| `CardCountRanking` | 残り枚数で順位で、残りのプレイヤーの順位を手札の枚数で付けた（続けて `GameOver` が起きる） |
 | `DaifugoFall` | 都落ち（誰が落ちたかは `FallenPlayer`） |
+| `DaifugoLeeway` | 大富豪の余裕で、前のゲームの大富豪が最初の手番でパスした（パスの結果で起きる） |
 | `FieldCleared` | 場が流れた（全員がパスした、または 8 切り・スペ 3 返し・砂嵐・救急車） |
+| `HandsRotated` | 手札の回し渡しで、全員が 1 枚ずつ次のプレイヤーに渡した（`RotatedCards`） |
+| `JokerClaim` | ジョーカー請求で、次のプレイヤーがジョーカーを渡した（`JokerClaimRecord`。持っていなかった時も起きる） |
+| `AceRotation` | A 回しで、全員がランダムに選んだカードを次のプレイヤーに渡した（`RotatedCards`） |
+| `KingPickup` | K 拾いで、出したプレイヤー以外が捨て札からカードを取った（`PickedCards`。誰も取れなかった時も起きる） |
+| `FourBlast` | 4 爆破で、場を取ったプレイヤーが捨てるカードを選ぶことになった（`PendingChoice` で選ぶ） |
 | `GameOver` | ゲームが終わった（この時は `FieldCleared` は起きない） |
 
 `DaifugoActionResult` などの結果の型は、ライブラリが作って返すもので、利用側でコンストラクタは使いません。
@@ -572,8 +698,8 @@ UI では、ボタンを押せるかどうかを `FindPlay()` / `CanPass()` で�
 
 `StartNextGame()` で始めたゲームは、`Exchanging` の段階から始まります。
 
-1. 大貧民は大富豪に、貧民は富豪に、手札の一番強いカードを自動で渡します（`StartNextGame()` の中で行われます）
-2. 大富豪・富豪は、受け取った後の手札から渡すカードを選び、`GiveExchangeCards(player, cards)` で渡します
+1. 大富豪・富豪は、配られた手札から渡すカードを選び、`GiveExchangeCards(player, cards)` で渡します（この時点では、何を受け取るかは分かりません）
+2. 選ぶと同時に、大貧民は大富豪に、貧民は富豪に、手札の一番強いカードを自動で渡します（`GiveExchangeCards()` の中で行われます）
 3. 全ての交換が終わると `Playing` になり、`DaifugoRuleSettings.NextGameStart` で決めたプレイヤー（既定は大貧民）から始まります
 
 [天変地異](#ローカルルール)が起きた場合は、交換をせずに大貧民と大富豪の手札を全て入れ替え、すぐに `Playing` になります
@@ -584,32 +710,39 @@ UI では、ボタンを押せるかどうかを `FindPlay()` / `CanPass()` で�
 | 大富豪 ⇔ 大貧民 | 既定は 2 枚（`DaifugoRuleSettings.DaifugoExchangeCardCount`） |
 | 富豪 ⇔ 貧民 | 既定は 1 枚（`DaifugoRuleSettings.FugoExchangeCardCount`。4 人以上の場合だけ） |
 
+`With(isExchangeReceiveFirstEnabled: true)` にすると、大富豪・富豪が先にカードを受け取ってから、渡すカードを選びます
+（強いカードは `StartNextGame()` の中で渡されます。受け取ったカードをそのまま渡し返すこともできます）。
+
+`With(isReverseExchangeEnabled: true)` にすると、身分の上下を逆にして交換します。大富豪・富豪が手札の一番強いカードを自動で渡し、
+大貧民・貧民が渡すカードを `GiveExchangeCards()` で選びます（`PendingExchanges` の `Giver` は大貧民・貧民になります）。
+枚数や、先に受け取るかの設定も、逆にした役割で使います。
+
 枚数は `With(daifugoExchangeCardCount: 3)` などで変えられます。0 にすると、その身分どうしは交換しません（両方 0 なら、交換せずにすぐ `Playing` になります）。
 
 | メンバー | 内容 |
 | --- | --- |
 | `PendingExchanges` | まだ渡していない分（`Giver` が `Receiver` に `CardCount` 枚渡す） |
 | `FindPendingExchange(player)` | そのプレイヤーがまだ渡していない分（なければ null） |
-| `ExchangeRecords` | 渡したカード（自動で渡した分を含む。渡した順） |
+| `ExchangeRecords` | 渡したカード（自動で渡した分を含む。渡した順。まだ交換していない分は含まない） |
 | `GiveExchangeCards(player, cards)` | 渡すカードを選ぶ。枚数が違う・持っていないカードの場合は `InvalidOperationException` |
 
 ```csharp
 DaifugoGame game = DaifugoGame.StartNextGame(previousResult, settings, random);
 
-// 自分（プレイヤー 0）が受け取ったカードを表示する
+// 自分（プレイヤー 0）が渡す分があれば、選んでもらって渡す
+DaifugoExchangeRequest request = game.FindPendingExchange(0);
+if (request != null)
+{
+    game.GiveExchangeCards(0, selectedCards); // selectedCards: request.CardCount 枚
+}
+
+// 他のプレイヤーも渡し終わったら、自分が受け取ったカードを表示する
 foreach (DaifugoExchangeRecord record in game.ExchangeRecords)
 {
     if (record.Receiver == 0)
     {
         // record.Giver から record.Cards を受け取った
     }
-}
-
-// 自分が渡す分があれば、選んでもらって渡す
-DaifugoExchangeRequest request = game.FindPendingExchange(0);
-if (request != null)
-{
-    game.GiveExchangeCards(0, selectedCards); // selectedCards: request.CardCount 枚
 }
 ```
 
@@ -621,13 +754,13 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 | --- | --- |
 | `ChoosePlay(view)` | 出す手を `view.LegalPlays` から選ぶ。パスする場合は null（`view.CanPass` が false の時は必ず選ぶ） |
 | `ChooseExchangeCards(view, count)` | カード交換で渡すカードを、`view.Hand` から count 枚選ぶ |
-| `ChoosePendingChoice(view)` | カードを出した後に選ぶこと（`view.PendingChoice`）を選ぶ。7 渡し・10 捨ては `DaifugoChoiceAnswer.FromCards()`（`view.PendingChoice.Count` 枚）、Q ボンバーは `FromRanks()`（重ならない `view.PendingChoice.Count` 個）で返す |
+| `ChoosePendingChoice(view)` | カードを出した後に選ぶこと（`view.PendingChoice`）を選ぶ。7 渡し・9 戻し・K 牧師・10 捨ては `DaifugoChoiceAnswer.FromCards()`（`view.PendingChoice.Count` 枚）、Q ボンバーは `FromRanks()`（重ならない `view.PendingChoice.Count` 個）、9 もらいは `FromDemand(target, rank)`、4 爆破は `FromCards()`（`view.PendingChoice.Count` 枚）、4 止め・10 返し・7 カウンターは `FromCards()`（`DaifugoRules.GetEightCutCounters()` のどれか）か `Pass()` で返す |
 
 カードを出した後に選ぶルールが増えても、メソッドは増やさず `ChoosePendingChoice()` で扱います（`DaifugoChoiceKind` に種類が増えます）。
 自分で実装する CPU は、知らない種類の場合は例外を投げて構いません。
 `IDaifugoCpuStrategy` にメソッドを足すのは、メジャーバージョンを上げる時だけです。
 
-同梱の `DaifugoCpuStrategy` は、種類ごとのメソッド（`ChoosePendingCards(view)` / `ChooseBombRanks(view)`）も公開しています（ヒントの表示などに使えます）。
+同梱の `DaifugoCpuStrategy` は、種類ごとのメソッド（`ChoosePendingCards(view)` / `ChooseBombRanks(view)` / `ChooseDemand(view)` / `ChooseEightCutCounter(view)`）も公開しています（ヒントの表示などに使えます）。
 
 `DaifugoPlayerView.Create(game, player)` は、そのプレイヤーに見せてよい情報だけを抜き出します。
 他のプレイヤーの手札は、枚数（`HandCounts`）しか含みません。
@@ -641,12 +774,14 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 | `LegalPlays` / `CanPass` | 今出せる手（弱い順）と、パスできるか |
 | `Settings` | ルール設定（特殊ルールの有無など） |
 | `IsRevolution` / `IsElevenBack` / `IsStrengthReversed` | 革命中か、11 バック中か、今の強さが逆か |
-| `LockedSuits` | 縛られているスート（縛られていなければ空） |
+| `LockedSuits` / `LockedColors` | 縛られているスート・色縛りで縛られている色の組み合わせ（縛られていなければ空） |
+| `IsTenSealed` / `IsSixBarrier` | 10 封じ中か、6 バリア中か |
 | `PreviousResult` | 前のゲームの結果（各プレイヤーの身分。1 ゲーム目は null） |
 | `FallenPlayer` | 都落ちしたプレイヤー（いなければ `DaifugoGame.NoPlayer`） |
 | `ForbiddenFinishPlayers` | 反則上がりしたプレイヤー（反則した順） |
+| `RetiredPlayers` | リタイアしたプレイヤー（リタイアした順） |
 | `ExchangeRecords` | カード交換のうち、自分が渡した・受け取った分（他のプレイヤーどうしの交換は含まない） |
-| `History` | このゲームで行われた操作の結果（行われた順）。7 渡しで渡したカード（`ChosenCards`）は、自分が渡した・受け取った場合だけ見える |
+| `History` | このゲームで行われた操作の結果（行われた順）。7 渡し・9 戻しで渡したカード（`ChosenCards`）は、自分が渡した・受け取った場合だけ見える。K 牧師で選んだカードは、選んだ本人にしか見えない。手札の回し渡し・A 回し・K 牧師（`RotatedCards`）も、自分が渡した・受け取った分だけになる。K 拾いで取ったカード（`PickedCards`）は、自分の分だけ見える |
 
 ### 同梱の CPU（DaifugoCpuStrategy）
 
@@ -655,7 +790,7 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 - 山札から自分の手札と場に出たカードを除いたものを、他のプレイヤーが持っているかもしれないカードとして数える
   （例: 2 とジョーカーが出尽くしていれば、A は誰にも返されない）
 - 手札を同じ数字の組・階段に分け、誰にも返されない（場を流せる）手と、返されるかもしれない手の数・弱さで見積もる
-- 出し切れるなら出す。場を流せる手を出した後、残りを最後の 1 手で出し切れるなら、場を流せる手から出して勝ち切る
+- 出し切れるなら出す。場を流せる手を出した後、残りを最後の 1 手で出し切れるなら、場を流せる手から出して勝ち切る（上がるまでの手数が少ない出し方を選ぶ）
 - 場が空の時は一番弱い手から出す。場にカードがある時は、手が 1 つ減る手があれば出し、ペアを崩す手しかなければパスする
 - 場を流せる手（2・ジョーカー・8 切りなど）は温存し、勝ち切れそうになってから使う
 - 他のプレイヤーの手札が 2 枚以下になったら止めに行く（場が空なら同じ枚数の手を避け、
@@ -663,6 +798,8 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 - 特殊ルールに合わせた判断もする（革命は革命後の強さで手札を見積もる、縛りになる手を選ぶ、反則上がりを避けるなど。
   詳しくは `DaifugoCpuStrategy` のコメント）
 - カード交換では、ペアや階段を崩さないように、渡した後の手札が一番軽くなるカードを渡す（ジョーカーは渡さない）
+- ジョーカーは後で役に立つので、早いうちに単体や穴埋めで使わないようにする
+- A 回し・K 拾い・ジョーカー請求・勝手に革命・残り枚数で順位は、起きることを考えずに手を選ぶ
 
 ### CPU の強さ
 
@@ -671,8 +808,8 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 | 強さ | 選び方 |
 | --- | --- |
 | `Strong` | いつもスコアが一番高い手を選ぶ（乱数は不要） |
-| `Normal` | スコアの順位で重みをつけてランダムに選ぶ。上位ほど選びやすい（偏り 5） |
-| `Weak` | 同じく、下位ほど選びやすい（偏り -2） |
+| `Normal` | スコアの順位で重みをつけてランダムに選ぶ。上位ほど選びやすい（偏り 5）。親の時は、一番強いカード（一番強い数字・ジョーカー）を含む手を、一番良い手でない限り選ばない |
+| `Weak` | 同じく、下位ほど選びやすい（偏り -2）。場に出たカードを覚えないので、出尽くしたカードもまだ誰かが持っていると考える |
 
 順位 r（0 が一番上）、候補 n 個の時の重みは `exp(-偏り × r / (n - 1))` です。どの強さでも、上がれる時は上がり、
 反則上がりになる手・後で反則上がりになる手は（他に手があれば）選びません。カード交換で渡すカードも、同じように選びます。
@@ -692,6 +829,15 @@ CPU は `IDaifugoCpuStrategy` を実装したクラスです。`DaifugoPlayerVie
 ```csharp
 IReadOnlyList<DaifugoMoveEvaluation> moves = cpu.EvaluateMoves(DaifugoPlayerView.Create(game, humanPlayer));
 DaifugoMoveEvaluation hint = moves[0]; // おすすめの手
+```
+
+`EvaluateNaturalMoves(views)` は、同じ手を人の目から見て自然な手が先頭になるように並べ替えて返します（スコアは同じです）。
+CPU は、階段を残すためにペアを崩す、縛れない方のカードを出す、ジョーカーで補う、などの手を選ぶことがありますが、
+ヒントとして見ると不自然なので、そうでない出す手があればそれを先頭にします（その中では弱い手を優先します）。
+CPU が一番に選ぶ手が、パス・上がる手・勝ち切る手・上がりそうな人を止める手の時は、`EvaluateMoves` と同じ順です。
+
+```csharp
+DaifugoMoveEvaluation hint = cpu.EvaluateNaturalMoves(DaifugoPlayerView.CreateForAllFields(game, humanPlayer))[0];
 ```
 
 ### CPU を差し替える
@@ -725,10 +871,19 @@ public sealed class RandomCpuStrategy : IDaifugoCpuStrategy
         switch (view.PendingChoice.Kind)
         {
             case DaifugoChoiceKind.GiveCards:
+            case DaifugoChoiceKind.ReturnCards:
+            case DaifugoChoiceKind.PassAroundCards:
             case DaifugoChoiceKind.DiscardCards:
+            case DaifugoChoiceKind.BlastCards:
                 return DaifugoChoiceAnswer.FromCards(view.Hand.Take(count));
             case DaifugoChoiceKind.BombRanks:
                 return DaifugoChoiceAnswer.FromRanks(Card.NumberRanks.Take(count));
+            case DaifugoChoiceKind.DemandCards:
+                int target = Enumerable.Range(0, view.HandCounts.Count)
+                    .First(player => player != view.Player && view.HandCounts[player] > 0);
+                return DaifugoChoiceAnswer.FromDemand(target, CardRank.Two);
+            case DaifugoChoiceKind.EightCutCounter:
+                return DaifugoChoiceAnswer.Pass(); // 4 止め・10 返し・7 カウンターは出さない
             default:
                 throw new NotSupportedException(view.PendingChoice.Kind.ToString());
         }
@@ -798,6 +953,7 @@ DaifugoGame game = DaifugoGame.FromHands(
 ### 先読み・待った（Clone）
 
 `Clone()` で今のゲームを写すと、元のゲームを変えずに手を試せます（先読みする CPU など）。
+乱数源は元のゲームと同じものを使うので、手札の回し渡しで渡すカードや、勝手に革命が起きるかは、元のゲームと同じになるとは限りません。
 待った（Undo）は、ライブラリでは持たず、操作の前に `Clone()` しておいた状態に戻すことで作れます。
 
 ```csharp
@@ -820,10 +976,11 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
 
 基本的な大富豪のルールです。
 
-- 山札は 52 枚＋ジョーカー（既定は 1 枚）。全員に配り切る（山札・配る枚数は `DaifugoRuleSettings` で変えられる）
+- 山札は 52 枚＋ジョーカー（既定は 2 枚）。全員に配り切る（人数で割って余る枚数のカードは、配る前にランダムに抜いて、全員の手札を同じ枚数にする。
+  ジョーカーは抜かない。`IsEvenDealEnabled` をなしにすると、抜かずに全て配る。山札・配る枚数は `DaifugoRuleSettings` で変えられる）
 - カードの強さは 3 < 4 < … < K < A < 2 < ジョーカー
 - 1 ゲーム目は ♦3 を持っているプレイヤーから、2 ゲーム目以降は大貧民から始める
-  （`StartCard` で♦3 以外のカード、`FirstGameStart` でランダム、`NextGameStart` で大富豪・1 ゲーム目と同じ決め方にできる）
+  （`StartCard` で♦3 以外のカード、`FirstGameStart` でランダム、`NextGameStart` で大富豪・1 ゲーム目と同じ決め方・ランダムにできる）
 - 出し方は、同じ数字の 1 枚以上（ジョーカーを含めてよい。枚数の上限はない）と、階段（同じスートで連続する 3 枚以上）。
   階段は `IsStairsEnabled` でなしにできる（`DaifugoRules` の判定は `DaifugoPlayContext.Settings` で見る）。
   [エンペラー](#ローカルルール)が有効な場合は、エンペラーも出せる
@@ -831,35 +988,60 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
 - ジョーカー 1 枚は、1 枚出しで最強のカードになる
 - パスしたら、場が流れるまで出せない（手番が回ってこない）。場が空の時はパスできない。
   `IsPassLockoutEnabled` をなしにすると、パスしても次に手番が回ってきたら出せる
+- パス禁止（`IsForcedPlayEnabled`。既定はなし）を有効にすると、出せる手がある時はパスできない。
+  ただし、出せる手が全て反則上がりになる時はパスできる
+- 手札の回し渡し（`IsHandRotationEnabled`。既定はなし）を有効にすると、場が流れるたびに、まだ上がっていないプレイヤー全員が、
+  手札からランダムに選んだ 1 枚を次のプレイヤーに同時に渡す（枚数は変わらない）。全員のパスでも 8 切りなどでも渡し、
+  ゲームが終わる時は渡さない。`Play()` などの結果に `HandsRotated` が起き、`GetHand()` は渡した後の手札になる。
+  `FromHands()` で使う時は `random` も渡す
+- 偶奇場（`IsParityFieldEnabled`。既定はなし）を有効にすると、奇数（A・3・5・7・9・J・K）しか出せない場と、
+  偶数（2・4・6・8・10・Q）しか出せない場が、場が流れるたびに入れ替わる（最初は奇数。今の場は `FieldParity`）。
+  ジョーカーだけの手はどちらの場でも出せ、階段・エンペラーは出せない。スペ 3 返し・4 止め・10 返し・7 カウンターは場に関係なく出せる。
+  場が空の時に出せる手がなければパスでき、次のプレイヤーが代わりに出す。全員が出せなければ、場が流れた扱いで入れ替わる。
+  場を複数にする設定（`FieldCount`）とは一緒に使えない
+- 勝手に革命（`RandomRevolutionStepPercent`。既定は 0）を 1 以上にすると、誰かがカードを出した時に、出したカードに関係なく、
+  ランダムに革命が起きる（革命中なら元に戻る）。確率は 0% から始まり、手番（出す・パス）が進むたびにこの値（%）だけ上がって、
+  起きたら 0% に戻る（今の確率は `DaifugoGame.RandomRevolutionPercent`）。出した後から強さが逆になり、`Play()` の結果に
+  `RandomRevolution` が起きる。革命（`IsRevolutionEnabled`）が無効でも起きる。CPU は、起きることを考えずに手を選ぶ。
+  `FromHands()` で使う時は `random` も渡す
+- 大富豪の余裕（`IsDaifugoLeewayEnabled`。既定はなし）を有効にすると、2 ゲーム目以降、前のゲームの大富豪は、そのゲームの最初の手番で必ずパスする
+  （出せる手はなく、`IsPassRequired(player)` が true）。最初に出すプレイヤーの時も、場が空のままパスし、次のプレイヤーが代わりに出す。
+  パスしたら出せないルールでは、場が流れるまで出せない。5 スキップで飛ばされた時も、最初の手番が終わった扱いになる。パスの結果に `DaifugoLeeway` が起きる
 - 最後に出したプレイヤー以外の全員がパスすると、場が流れる。次は最後に出したプレイヤーから
   （そのプレイヤーが上がっていた場合は、その次のプレイヤーから）。
   パスしたら出せないルールでは、カードを出した時に、他に出せるプレイヤー（上がっておらず、パスしていない）がいなければ、すぐに場が流れる
   （`FieldCleared` が起きる）
 - 手札がなくなったら上がり。残りが 1 人になったらゲーム終了で、残ったプレイヤーが最下位
+- 残り枚数で順位（`IsCardCountRankingEnabled`。既定はなし）を有効にすると、誰かが上がった時点でゲームが終わり、残りのプレイヤーは手札の枚数が少ない順に順位が付く。
+  枚数が同じなら、残りのカードが弱い方が上（一番強いカードから順に比べる。終わった時点の強さの向きで、ジョーカーは最強）、それも同じなら上がったプレイヤーの次から席順。
+  同時に複数人が上がった場合（Q ボンバーなど）は、上がった全員の順位を付けてから終わる。下剋上が起きた場合は下剋上の順位になり、
+  都落ち・反則上がり・リタイアしたプレイヤーは、残りのプレイヤーより下になる。反則上がり・リタイアでは終わらない。結果に `CardCountRanking` / `GameOver` が起きる
 - 2 ゲーム目以降は、ゲームの前に身分によるカード交換をする
 
 ### 特殊ルール
 
 既定（`DaifugoRuleSettings.Default`）では片縛り・階段革命・6 戻し以外は全て有効です。`DaifugoRuleSettings` でルールごとに切り替えられます（`Basic` は全て無効）。
 
-- 8 切り（`IsEightCutEnabled`）: 8 を含む手（1 枚出し・複数枚出し・階段。ジョーカーで補った 8 も含む）を出すと、
-  その場で場が流れ、出したプレイヤーから再開する（上がっていた場合は、その次のプレイヤーから）。
+- 8 切り（`IsEightCutEnabled`）: 8 の 1 枚出し・複数枚出し（ジョーカーで補った 8 も含む）をすると、
+  その場で場が流れ、出したプレイヤーから再開する（上がっていた場合は、その次のプレイヤーから）。8 を含む階段は 8 切りにならない（公式ルールと同じ）。
   `DaifugoActionResult` に `EightCut` / `FieldCleared` が起きる。8 切りになる手かは `DaifugoRules.CausesEightCut()` で判定できる。起きる数字は変えられる（[特殊カードの数字を変える](#特殊カードの数字を変える)）
 - 革命（`IsRevolutionEnabled`）: 同じ数字を 4 枚以上（ジョーカーを含めてよい）出すと、出した後からカードの強さが逆になる
   （3 が最強、2 が最弱。ジョーカーだけの手は最強のまま）。出した 4 枚そのものは革命前の強さで判定する。
   場が流れても続き、ゲームが終わるまで続く（次のゲームには持ち越さない）。革命中にもう一度起こすと元に戻る（革命返し）。
   今の状態は `DaifugoGame.IsRevolution`、起きたかは `DaifugoActionResult.Has(DaifugoActionEvent.RevolutionToggled)` で読む。
   `DaifugoRules` の `CanBeat()` / `FindPlay()` / `GetLegalPlays()` は `DaifugoPlayContext.IsStrengthReversed`、`GetStrength()` は `isReversed` で強さが逆かどうかを受け取る
-- 階段革命（`IsStairsRevolutionEnabled`。革命が有効な時だけ使う。既定はなし）: 4 枚以上の階段（ジョーカーを含めてよい）を出しても革命になる。
+- 階段革命（`IsStairsRevolutionEnabled`。既定はなし）: 4 枚以上の階段（ジョーカーを含めてよい）を出すと革命になる。
+  革命とは別のルールで、片方だけ有効にしてもよい（階段が無効なら起きない）。
   起きることは同じ数字の 4 枚出しの革命と同じ（`RevolutionToggled`）。階段革命になる手かは `DaifugoRules.IsStairsRevolutionPlay()` で判定できる
 - 縛り（`IsSuitLockEnabled`）: 場に出ている手と同じスートの手を続けて出すと縛りになり、場が流れるまで（8 切りを含む）
   そのスートの手しか出せない。縛りになるのは、ジョーカーを含まない 1 枚出し・複数枚出しどうしでスートの組み合わせが同じ場合と、
   同じスートの階段どうし（ジョーカーを含んでよい）の場合。縛り中は、ジョーカーはどのスートの代わりにもなる。
   縛られたスートは `DaifugoGame.LockedSuits`、縛りになったかは `DaifugoActionResult.Has(DaifugoActionEvent.SuitLockStarted)` で読む。
   `DaifugoRules` の `CanBeat()` / `FindPlay()` / `GetLegalPlays()` は `DaifugoPlayContext.LockedSuits` で縛りを受け取る
-- 片縛り（`IsPartialSuitLockEnabled`。縛りが有効な時だけ使う）: 2 枚以上の複数枚出しで、スートの一部だけが同じでも、同じスートで縛りになる
+- 片縛り（`IsPartialSuitLockEnabled`）: 縛りに加えて、2 枚以上の複数枚出しで、スートの一部だけが同じでも、同じスートで縛りになる
   （例: ♠♥ の上に ♠♦ を出すと♠縛り）。片縛り中は、縛られたスートを全て含む手しか出せない（残りのカードのスートは何でもよい。
-  足りないスートはジョーカーで補える）。なしの場合は、スートの組み合わせが全て同じ時だけ縛りになる（全縛り）
+  足りないスートはジョーカーで補える）。縛りの動きも含むので、縛りが無効でもこれだけで使える。
+  縛りだけが有効な場合は、スートの組み合わせが全て同じ時だけ縛りになる（全縛り）
 - 11 バック（`IsElevenBackEnabled`）: J を含む手（1 枚出し・複数枚出し・階段。ジョーカーで補った J も含む）を出すと、
   出した後から場が流れるまでカードの強さが逆になる（ジョーカーだけの手は最強のまま）。出した手そのものは逆になる前の強さで判定する。
   11 バック中に J を出しても変わらない。革命中に 11 バックすると、場が流れるまで元の強さに戻る。
@@ -868,7 +1050,8 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
 - 6 戻し（`IsSixReturnEnabled`。既定はなし）: 11 バック中に 6 を含む手（ジョーカーで補った 6 も含む）を出すと、出した後から 11 バックが終わる。
   出した手そのものは 11 バック中の強さで判定する。J と 6 を両方含む手（階段など）を 11 バック中に出した場合も終わる。
   `DaifugoActionResult` に `SixReturn` が起きる（8 切りなどで同時に場が流れた場合は起きない）
-- スペ 3 返し（`IsSpadeThreeReturnEnabled`）: 場がジョーカー 1 枚の時に、♠3 を 1 枚出してジョーカーに勝てる
+- スペ 3 返し（`IsSpadeThreeReturnEnabled`）: 場がジョーカーだけの手の時に、♠3 を同じ枚数出してジョーカーに勝てる
+  （普通の山札では♠3 は 1 枚なので、ジョーカー 1 枚の時だけ。山札に♠3 を増やすと、ジョーカー 2 枚に♠3 を 2 枚出して返せる。ジョーカーは♠3 の代わりにならない）
   （ジョーカーは♠3 の代わりにならない。革命中・11 バック中もできる。縛り中は♠縛りの時だけ）。返せるカードは変えられる（`SpadeThreeReturnCards`）。
   出すと場が流れ、出したプレイヤーから再開する（上がっていた場合は、その次のプレイヤーから）。
   `DaifugoActionResult` に `SpadeThreeReturn` / `FieldCleared` が起きる
@@ -890,7 +1073,7 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
 ### ローカルルール
 
 次のルールは、既定（`Default`）でも `Basic` でもなしです。`With()` で有効にします。
-5 スキップ・7 渡し・10 捨て・Q ボンバーの枚数は、出した手の中でその数字として出したカードの枚数
+5 スキップ・7 渡し・9 戻し・K 牧師・10 捨て・Q ボンバー・ジョーカー請求・A 回し・K 拾い・4 爆破の枚数は、出した手の中でその数字として出したカードの枚数
 （複数枚出しはその枚数、階段は 1 枚。ジョーカーで補った分も含む。`DaifugoRules.GetRankCount()`）です。
 
 - 5 スキップ（`IsFiveSkipEnabled`）: 5 を含む手を出すと、5 の枚数だけ、次のプレイヤーから順に飛ばす。
@@ -898,6 +1081,15 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
   全員を飛ばすと場が流れ、出したプレイヤーから再開する。8 切りなどで場が流れる場合は飛ばさない
 - 7 渡し（`IsSevenPassEnabled`）: 7 を含む手を出すと、7 の枚数（残りの手札の枚数まで）だけ、手札から選んだカードを、
   手番の回る向きで次の（まだ上がっていない）プレイヤーに渡す（`GiveCards()`）。渡して手札がなくなったら上がり
+- 9 戻し（`IsNineReturnEnabled`）: 9 を含む手を出すと、9 の枚数（残りの手札の枚数まで）だけ、手札から選んだカードを、
+  手番の回る向きで前の（まだ上がっていない）プレイヤーに渡す（`ReturnCards()`）。7 渡しと渡す向きが逆なだけで、それ以外は同じ。
+  9 リバースと同じ手で起きた場合は、向きが変わった後の前のプレイヤーに渡す
+- 9 もらい（`IsNineDemandEnabled`）: 9 を含む手を出すと、他のまだ上がっていないプレイヤーを 1 人と、数字（またはジョーカー）を 1 つ選ぶ
+  （`DemandCards()`。9 の枚数にかかわらず 1 回）。選ばれたプレイヤーは、その数字のカードを全て出したプレイヤーに渡す（持っていなければ何も起きない。
+  渡したカードは結果の `DemandRecord` で、全員に見える）。渡して手札がなくなったプレイヤーは上がる。出したプレイヤーが 9 で上がった場合は起きない
+- K 牧師（`IsPassAroundEnabled`）: K を含む手を出すと、まだ上がっていない全員が、K の枚数（それぞれの手札の枚数まで）だけ手札から選んだカードを、
+  手番の回る向きで次の（まだ上がっていない）プレイヤーに同時に渡す（`PassAroundCards()`）。何を受け取るかは、選んだ後に分かる。
+  出したプレイヤーが K で出し切った場合は起きない。7 渡しなど出したプレイヤーが選ぶことの後、4 止めなどの前に選ぶ
 - 9 リバース（`IsNineReverseEnabled`）: 9 を含む手を出すと、場が流れるまで手番の回る向きが逆になる（逆の時に出すと元に戻る）。
   場が流れた時の次のプレイヤー（場に出したプレイヤーが上がっていた場合）は、流れる前の向きで決める
 - 10 捨て（`IsTenDiscardEnabled`）: 10 を含む手を出すと、10 の枚数（残りの手札の枚数まで）だけ、手札から選んだカードを捨てる
@@ -910,6 +1102,12 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
   ジョーカーだけの手は、次の数字の代わりに出せる。階段では起きない。縛られた数字は `DaifugoGame.LockedRank`、
   縛りになったかは `Has(DaifugoActionEvent.NumberLockStarted)` で読む。`DaifugoRules` は `DaifugoPlayContext.LockedRank` で受け取る。
   スートの縛りと同時に起きることもある
+- 差の数字縛り（`IsStepNumberLockEnabled`）: 数字縛りの差を広げたルール。場の手よりちょうど `StepNumberLockSteps`（既定は 2）だけ強い数字の手が
+  出ると縛りになり、場が流れるまで、さらに同じ差だけ強い数字の手しか出せない（例: 9 → J と出たら、次は K、その次は 2 だけ）。
+  差は `With(stepNumberLockSteps: new[] { 1, 2, 3 })` のように変えられ、複数にするとどの差でも縛りになる
+  （縛られた後は、縛りになった時の差のまま。例: 5 → 8 と出たら、次は J）。それ以外は数字縛りと同じで、縛りになったかは
+  `Has(DaifugoActionEvent.StepNumberLockStarted)`、差は `LockedRankStep` で読む。
+  数字縛りと両方有効にした場合は、先に起きた方の差で、場が流れるまで縛られる（1 つ差がどちらにも当てはまる時は、数字縛りになる）
 - 下剋上（`IsGekokujoEnabled`）: 2 ゲーム目以降（3 人以上）、前のゲームの大貧民が最初に上がると、その場でゲームが終わり、
   順位は前のゲームと逆になる（全員の身分が入れ替わる）。都落ちより優先する。反則上がりは上がりに数えないので起きない
 - 砂嵐（`IsSandstormEnabled`）: 3 を 3 枚（ジョーカーで補ってよい）出すと、その場で場が流れ、出したプレイヤーから再開する。
@@ -922,7 +1120,68 @@ game = undoStack.Pop(); // 待った: 写しておいた状態に戻す
   カード交換の代わりに大貧民と大富豪の手札を全て入れ替える（富豪と貧民の交換もしない）。数字は変えられる（`CataclysmRanks`）。詳しくは[カード交換](#カード交換)
 - エンペラー（`IsEmperorEnabled`）: スートが全て違う、数字が連続する 4 枚（例: ♣6 ♥7 ♦8 ♠9。ジョーカーで抜けている数字・スートを補ってよい）を
   `PlayType.Emperor` として出せる。エンペラーには、より強い（一番弱い数字が強い）エンペラーでだけ返せる。縛りにはならない。
-  8 を含めば 8 切りになるなど、数字による効果は階段と同じように起きる
+  J を含めば 11 バックになるなど、数字による効果は階段と同じように起きる（8 を含んでも 8 切りにはならない）
+- 色縛り（`IsColorLockEnabled`）: 場に出ている手と同じ色（♠♣ が黒、♥♦ が赤）の組み合わせの手を続けて出すと色縛りになり、場が流れるまで
+  その色の組み合わせの手しか出せない（例: ♠♥ の上に ♣♦ を出すと黒赤縛りで、次は黒と赤を 1 枚ずつ含む 2 枚出し）。
+  縛りになる条件は縛りと同じで、スートの代わりに色で比べる（縛り中は、ジョーカーは足りない色の代わりになる）。
+  スートで縛られている時と、同じ手でスートの縛りになった時は、色縛りにはならない。縛られた色は `DaifugoGame.LockedColors`
+  （`DaifugoPlayContext.LockedColors`）、なったかは `Has(DaifugoActionEvent.ColorLockStarted)` で読む。スートの色は `DaifugoRules.GetColor()` で調べられる
+- 一揆（`IsUprisingEnabled`）: 2 ゲーム目以降、前のゲームの大貧民は、同じ数字の 3 枚以上（ジョーカーを含めてよい）で革命を起こせる。
+  革命が無効でも使える。革命になる手（革命が有効で 4 枚以上）は普通の革命として起き、一揆は起きない（同じ手で 2 回入れ替わらない）。
+  起きたかは `Has(DaifugoActionEvent.Uprising)`、一揆になる手かは `DaifugoRules.CausesUprising(play, settings, title)` で判定できる
+- ラッキーセブン（`IsLuckySevenEnabled`）: 7 をちょうど 3 枚（ジョーカーで補ってよい）出すと、残りの手札を全て捨てて、その場で上がる
+  （捨てたカードは `PlayedCards` に加わり、結果の `DiscardedHandCards` で読む。`LuckySeven` が起きる）。手札が残らないので、7 渡しなどは起きない。
+  反則上がりになるのは、出した 3 枚で手札がなくなる時に、普通の上がりと同じく禁止のカードで上がった場合だけ。数字は変えられる（`LuckySevenRanks`）
+- 暗殺（`IsAssassinationEnabled`）: 一番強い数字（通常の山札では 2。強さが逆の時は 3）の組の上に、一番弱い数字（強さが逆の時は 2）の同じ枚数の組を、
+  強さに関係なく出せる（ジョーカーで補ってよい。ジョーカーだけの手は含まない）。場は流れない。縛り・10 封じ・偶奇場は守り、数字縛り中は起きない。
+  起きたかは `Has(DaifugoActionEvent.Assassination)`、判定は `DaifugoRules.CausesAssassination(play, context)`。数字は `StrongestRank` / `WeakestRank` で決まる
+- Q 解き（`IsQueenUnlockEnabled`）: 縛り（スート・色・数字）がある時に Q を含む手（ジョーカーで補った Q も含む）を出すと、出した後は縛りがなくなる
+  （Q を出す時は、今の縛りを守る）。Q の手で新しく縛りになる場合も、縛りにならない。10 封じは解かない。
+  縛りを解いた時だけ `QueenUnlock` が起きる。数字は変えられる（`QueenUnlockRanks`）
+- ジョーカー請求（`IsJokerClaimEnabled`）: 4 を含む手を出すと、手番の回る向きで次の（まだ上がっていない）プレイヤーは、持っているジョーカーを
+  出した 4 の枚数まで、出したプレイヤーに渡す（持っていなければ何も渡さない）。渡したものは結果の `JokerClaimRecord` で、全員に見える（`JokerClaim` が起きる）。
+  ジョーカーを渡して手札がなくなったプレイヤーは上がる。出したプレイヤーが 4 で上がった場合・ゲームが終わる場合は起きない。
+  A 回し・K 拾いより先に起きる。数字は変えられる（`JokerClaimRanks`）
+- A 回し（`IsAceRotationEnabled`）: A を含む手を出すと、まだ上がっていない全員が、手札からランダムに選んだ A の枚数分のカード（手札がそれより少なければ全部）を、
+  手番の回る向きで次のプレイヤーに同時に渡す。7 渡しなどを選び終わった後、場が流れる前に起き、ゲームが終わる時は起きない。
+  渡したカードは結果の `RotatedCards` で読む（`AceRotation` が起きる。手札の回し渡しも起きた場合は、A 回しの分が先に並ぶ）。
+  `FromHands()` で使う時は `random` も渡す。数字は変えられる（`AceRotationRanks`）
+- K 拾い（`IsKingPickupEnabled`）: K を含む手を出すと、出したプレイヤー以外のまだ上がっていないプレイヤーが、出したプレイヤーの次から手番の回る順に、
+  捨て札から K の枚数だけランダムにカードを取る（捨て札がなくなったら、そこで終わる）。捨て札は、場に出たカード（`PlayedCards`）のうち今の場にないもの
+  （場にあるカードは `DaifugoField.Cards`）で、K 拾いの数字のカードは取らない（ジョーカーは取れる）。取ったカードは `PlayedCards` から除かれ、
+  結果の `PickedCards` で読む（`KingPickup` が起きる。誰も取れなかった時も起きる）。A 回しの後に起き、ゲームが終わる時は起きない。
+  `FromHands()` で使う時は `random` も渡す。数字は変えられる（`KingPickupRanks`）
+- 4 爆破（`IsFourBlastEnabled`）: 4 を含む手（ジョーカーで補った 4 も含む）で場を取る（その手が場の一番上のまま場が流れる）と、そのプレイヤーは次に出す前に、
+  出した 4 の枚数だけ、手札から選んだカードを捨てる（`BlastCards()`。捨てたカードは `PlayedCards` に加わる）。場の流れ方は問わない（全員のパス・8 切りなど・4 止め）。
+  場が流れた後（手札の回し渡しの後）に `PendingChoice`（`BlastCards`。選ぶのは場を取ったプレイヤー）で待つので、`Pass()` の結果でも待つことがある（`FourBlast` が起きる）。
+  捨てて手札がなくなったら上がり、次のプレイヤーが出す。そのプレイヤーが上がっていた時・ゲームが終わる時・6 バリア中に出した手では起きない。
+  数字は変えられる（`FourBlastRanks`）
+- 4 止め（`IsFourStopEnabled`。8 切りが有効な時だけ）: 誰かが 8 切りをした時、手番に関係なく、出た 8 の枚数の 2 倍の 4（ジョーカーで補ってよい）を出せる。
+  出すと、4 止めをしたプレイヤーが場を流し、そのプレイヤーから再開する（上がった場合は、その次のプレイヤーから）。
+  数字は変えられる（`FourStopRanks`）
+- 10 返し（`IsTenReturnEnabled`。8 切りが有効な時だけ）: 誰かが 8 切りをした時、手番に関係なく、出た 8 と同じスートの 10 を同じ枚数出せる
+  （例: ♠8 には♠10、♠8 ♥8 には♠10 ♥10。ジョーカーで補ってよく、8 の代わりのジョーカーの分はどのスートの 10 でもよい）。
+  出すと 4 止めと同じく、10 返しをしたプレイヤーが場を流し、そのプレイヤーから再開する（上がった場合は、その次のプレイヤーから）。
+  数字は変えられる（`TenReturnRanks`）
+- 7 カウンター（`IsSevenCounterEnabled`。8 切りが有効な時だけ）: 誰かが 8 切りをした時、手番に関係なく♦7 を 1 枚出せる。
+  出すと 8 切りが取り消され（場は流れない。8 切りで起きなかったことにした縛りなどは、この時に起きる）、
+  8 を出したプレイヤーの次のプレイヤーから続ける。カードは変えられる（`SevenCounterCards`）
+- 4 止め・10 返し・7 カウンターは、返せるカードを持っているプレイヤーにだけ、8 を出したプレイヤーの次から手番の回る順に、
+  出すかどうかを選ばせる（`PendingChoice` の `EightCutCounter`。`CounterEightCut()` で選ぶ）。誰かが出したら、残りのプレイヤーは選ばない。
+  8 を出したプレイヤーが 7 渡しなどで選ぶことがある場合は、その後に選ぶ。8 を出したプレイヤーが手札を出し切った場合は返せない。
+  返すカードで手札を出し切った場合、禁止のカードを含んでいれば反則上がりになる
+- 10 封じ（`IsTenSealEnabled`）: 10 を含む手（ジョーカーで補った 10 も含む）を出すと、場が流れるまで、一番強い数字（通常の山札では 2、
+  強さが逆の時は 3）とジョーカーを含む手を出せなくなる。封じられる数字は判定する時の強さの向きで決まるので、途中で革命や 11 バックが起きると入れ替わる。
+  今の状態は `DaifugoGame.IsTenSealed`、なったかは `Has(DaifugoActionEvent.TenSealStarted)` で読む。`DaifugoRules` は `DaifugoPlayContext.IsTenSealed` で受け取る。
+  数字は変えられる（`TenSealRanks`）
+- 6 バリア（`IsSixBarrierEnabled`）: 6 を含む手（ジョーカーで補った 6 も含む）を出すと、場が流れるまで、その後に出した手の特殊カードの効果が起きなくなる。
+  起きなくなるのは 8 切り・革命（階段革命）・一揆・11 バック・6 戻し・スペ 3 返し・砂嵐・救急車・10 封じ・5 スキップ・7 渡し・9 戻し・9 もらい・K 牧師・9 リバース・10 捨て・Q ボンバー・
+  ラッキーセブン・暗殺・Q 解き・ジョーカー請求・A 回し・K 拾い・4 爆破
+  （スペ 3 返し・砂嵐は、強さに関係なく出せることも含む。8 切りが起きないので 4 止め・10 返し・7 カウンターもない）。
+  縛り・数字縛り（手の並びで決まるルール）と、勝手に革命は起きる。6 バリアになった手そのものの効果は起き、すでに起きている状態（11 バックなど）はそのまま続く。
+  6 バリア中は、どのカードで上がっても反則上がりにならない（ジョーカー・一番強い数字も含め、禁止上がりの判定を全て外す）。
+  今の状態は `DaifugoGame.IsSixBarrier`、なったかは `Has(DaifugoActionEvent.SixBarrierStarted)` で読む。`DaifugoRules` は `DaifugoPlayContext.IsSixBarrier` で受け取る。
+  数字は変えられる（`SixBarrierRanks`）
 
 ## ライブラリと利用側の役割
 
@@ -995,11 +1254,26 @@ suit, with the joker as a wildcard), legal-play enumeration, turn/pass/trick-cle
 (Daifugo, Fugo, Heimin, Hinmin, Daihinmin), and the card exchange between games.
 
 - `DaifugoGame` runs one game: `StartFirstGame()` deals and starts with the holder of the ♦3; `StartNextGame()` deals,
-  performs the card exchange based on the previous titles (the poorer players automatically give their strongest
-  cards; the richer players choose cards with `GiveExchangeCards()`), and starts with the Daihinmin. The starting player
+  performs the card exchange based on the previous titles (the richer players choose cards from their dealt hand with
+  `GiveExchangeCards()`, which swaps them for the poorer players' strongest cards; with `IsExchangeReceiveFirstEnabled` the
+  richer players receive first and then choose; with `IsReverseExchangeEnabled` the roles are swapped: the richer players
+  give their strongest cards and the poorer players choose), and starts with the Daihinmin. The starting player
   is configurable (`DaifugoRuleSettings.FirstGameStart`: holder of `StartCard` (any card, ♦3 by default) / random;
-  `NextGameStart`: Daihinmin / Daifugo / same as the first game).
+  `NextGameStart`: Daihinmin / Daifugo / same as the first game / random).
 - By default a player who passes cannot play again until the trick is cleared (`IsPassLockoutEnabled`).
+- With `FieldCount` of 2 or more (1 by default) there are several independent fields and each turn goes to one of them; a
+  field clears when the turn returns to the player who played its top cards. Use `DaifugoGame.Fields`, the `field`
+  arguments, and `DaifugoCpuStrategy.ChooseMove()`.
+- With `IsForcedPlayEnabled` (off by default) a player who has a legal play cannot pass, unless every legal play would be
+  a forbidden finish.
+- With `IsHandRotationEnabled` (off by default) every active player simultaneously passes one random card to the next
+  player each time a field clears (`DaifugoActionResult.RotatedCards`).
+- With `IsParityFieldEnabled` (off by default) the field alternates between odd ranks only (A 3 5 7 9 J K, first) and even
+  ranks only (2 4 6 8 10 Q) each time it clears (`DaifugoGame.FieldParity`). Jokers alone fit both; stairs and emperors
+  cannot be played. A leader with no legal play may pass the lead; if nobody can lead, the parity flips.
+- With `RandomRevolutionStepPercent` (0 by default) a revolution can randomly occur on any play, whatever the cards are
+  (`DaifugoActionEvent.RandomRevolution`). The chance (`DaifugoGame.RandomRevolutionPercent`) starts at 0%, rises by this
+  value every turn (play or pass), and resets to 0% when it occurs. The CPU does not take this into account.
 - `Play()` / `Pass()` return a `DaifugoActionResult` whose `Events` list (`DaifugoActionEvent`: 8-cut, revolution,
   player finished, field cleared, game over, etc., in order of occurrence) lets the game side sequence its animations.
 - `DaifugoRules` checks plays against a `DaifugoPlayContext` (field play, reversed strength, locked suits, and rule
@@ -1007,20 +1281,32 @@ suit, with the joker as a wildcard), legal-play enumeration, turn/pass/trick-cle
 - `DaifugoRuleSettings` has no public constructor: start from `Default` or `Basic` and change values with `With()` using
   named arguments (the joker count is part of the deck: `With(deck: Deck.Create(jokerCount))`).
 - The CPU (`IDaifugoCpuStrategy`, default `DaifugoCpuStrategy`) only sees a `DaifugoPlayerView`, which never contains
-  other players' hands.
+  other players' hands (`Settings.FixedDealCards` is emptied there). The `Weak` level does not remember the cards played.
 - Randomness goes through `IRandomSource`, so results can be fixed with a seed.
 - Optional special rules: 8-cut (`DaifugoRuleSettings.IsEightCutEnabled`), revolution (`IsRevolutionEnabled`), suit
-  lock (`IsSuitLockEnabled`, with optional partial suit lock `IsPartialSuitLockEnabled`), number lock (`IsNumberLockEnabled`),
-  5-skip, 7-pass, 9-reverse, 10-discard, Q-bomber (`IsFiveSkipEnabled` etc.; 7/10/Q make the player choose via
-  `GiveCards()` / `DiscardCards()` / `BombRanks()` while `PendingChoice` is set), gekokujo (`IsGekokujoEnabled`), Jack back (`IsElevenBackEnabled`), spade-3 return (`IsSpadeThreeReturnEnabled`), Daifugo fall /
+  lock (`IsSuitLockEnabled`, with optional partial suit lock `IsPartialSuitLockEnabled`), number lock (`IsNumberLockEnabled`), step number lock (`IsStepNumberLockEnabled`, steps set by `StepNumberLockSteps`),
+  5-skip, 7-pass, 9-return (pass cards to the previous player), 9-demand (take every card of a named rank from a chosen player), K pass-around (everyone passes cards to the next player at once), 9-reverse, 10-discard, Q-bomber (`IsFiveSkipEnabled` etc.; 7/9-return/10/Q make the player choose via
+  `GiveCards()` / `ReturnCards()` / `DiscardCards()` / `BombRanks()` / `DemandCards()` / `PassAroundCards()` while `PendingChoice` is set), gekokujo (`IsGekokujoEnabled`), Jack back (`IsElevenBackEnabled`), spade-3 return (`IsSpadeThreeReturnEnabled`), Daifugo fall /
   miyako-ochi (`IsDaifugoFallEnabled`), forbidden finishing cards (`IsForbiddenFinishEnabled`), stairs revolution
   (`IsStairsRevolutionEnabled`), 6-return ending Jack back (`IsSixReturnEnabled`), sandstorm (three 3s; `IsSandstormEnabled`),
-  ambulance (two 9s; `IsAmbulanceEnabled`), cataclysm (hand swap before the exchange; `IsCataclysmEnabled`), and emperor
-  (4 consecutive ranks of different suits, `PlayType.Emperor`; `IsEmperorEnabled`). Other special rules are not supported yet.
+  ambulance (two 9s; `IsAmbulanceEnabled`), cataclysm (hand swap before the exchange; `IsCataclysmEnabled`), emperor
+  (4 consecutive ranks of different suits, `PlayType.Emperor`; `IsEmperorEnabled`), and 8-cut counters played out of turn:
+  4-stop (twice as many 4s as the 8s; `IsFourStopEnabled`), 10-return (tens of the same suits as the 8s; `IsTenReturnEnabled`) and 7-counter (♦7 cancels the 8-cut; `IsSevenCounterEnabled`),
+  chosen via `CounterEightCut()` while `PendingChoice` is set, and 10-seal (after a 10, the strongest rank and jokers can't be
+  played until the field clears; `IsTenSealEnabled`, state in `DaifugoGame.IsTenSealed`), and 6-barrier (after a 6, plays have no special card effects until the
+  field clears; `IsSixBarrierEnabled`, state in `DaifugoGame.IsSixBarrier`), color lock (`IsColorLockEnabled`), uprising
+  (the previous Daihinmin can start a revolution with 3+ of a rank; `IsUprisingEnabled`), lucky seven (exactly three 7s discard the rest
+  of the hand and finish; `IsLuckySevenEnabled`), assassination (a group of the weakest rank beats a group of the strongest rank;
+  `IsAssassinationEnabled`), Q unlock (a Q releases suit, color and number locks; `IsQueenUnlockEnabled`), joker claim (a 4 takes the
+  next player's jokers; `IsJokerClaimEnabled`), A rotation (everyone passes random cards to the next player; `IsAceRotationEnabled`),
+  K pickup (the others take random cards from the discards; `IsKingPickupEnabled`) and 4-blast (taking a trick with 4s makes the player
+  discard chosen cards via `BlastCards()`; `IsFourBlastEnabled`). Other special rules are not supported yet.
+- Other optional variations: Daifugo leeway (the previous Daifugo must pass on their first turn; `IsDaifugoLeewayEnabled`) and
+  card-count ranking (the game ends at the first finish and the others are ranked by the cards left; `IsCardCountRankingEnabled`).
 - The cards that trigger special rules are settings, separate from the on/off flags: `EightCutRanks`, `ElevenBackRanks`,
   `SandstormRanks`, `AmbulanceRanks`, `CataclysmRanks`, `SpadeThreeReturnCards`, `StartCard`, etc. (defaults follow the
   rule names, e.g. 8 for 8-cut and ♠3 for spade-3 return).
-- Pending choices (7-pass, 10-discard, Q-bomber) can be resolved generically: `IDaifugoCpuStrategy.ChoosePendingChoice()`
+- Pending choices (7-pass, 9-return, 9-demand, K pass-around, 10-discard, Q-bomber, 4-blast, 8-cut counters) can be resolved generically: `IDaifugoCpuStrategy.ChoosePendingChoice()`
   returns a `DaifugoChoiceAnswer` that `DaifugoGame.ResolveChoice()` accepts. New choice kinds will not add interface methods.
 - Exchange card counts are rule settings (`DaifugoExchangeCardCount` / `FugoExchangeCardCount`, 0 disables).
 - The deck and deal are configurable: pass any card list with `With(deck: ...)` (duplicates allowed, e.g. two decks or extra

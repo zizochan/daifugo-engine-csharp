@@ -63,6 +63,97 @@ namespace Zizo.Daifugo.Tests
             Assert.AreEqual(13 + 2, plays.Count);
         }
 
+        // 勝ち切るまでの一番少ない手数。勝ち切れる分け方がなければ null
+        // （8 は場を流せる手。4・5・9 は返される手なので、最後の 1 手にだけ使える）
+        [TestCase("H8 C8 C9", 2)]
+        [TestCase("H8 C8 C9 D9", 2)]
+        [TestCase("C9", 1)]
+        [TestCase("H8 C4 C5", null)]
+        // 8 で上がると反則上がりになるので、8 だけでは勝ち切れない
+        [TestCase("H8 C8", null)]
+        // 革命になる手（8 の 4 枚出し）は途中で使わず、分けて出す
+        [TestCase("S8 H8 D8 C8 C9", 3)]
+        public void FindMinWinOutPlayCount_ReturnsFewestPlays(string handText, int? expected)
+        {
+            List<Card> hand = CardNotation.ParseCards(handText);
+            var evaluator = new DaifugoHandEvaluator(
+                hand,
+                DaifugoHandEvaluator.GetUnknownCards(hand, new List<Card>(), Deck.Create()),
+                isRevolution: false,
+                DaifugoRuleSettings.Default
+            );
+
+            Assert.AreEqual(expected, evaluator.FindMinWinOutPlayCount(hand));
+        }
+
+        // 禁止上がりが有効なら、禁止のカードだけの手札は、どの分け方よりも重く見積もる（後で反則上がりになるため）
+        [Test]
+        public void Evaluate_AddsCost_WhenOnlyForbiddenCardsRemain()
+        {
+            List<Card> hand = CardNotation.ParseCards("S2 S5");
+            List<Card> unknownCards = CardNotation.ParseCards("H3 H4 H6 HA");
+            var enabled = new DaifugoHandEvaluator(
+                hand,
+                unknownCards,
+                isRevolution: false,
+                DaifugoRuleSettings.Basic.With(isForbiddenFinishEnabled: true)
+            );
+            var disabled = new DaifugoHandEvaluator(
+                hand,
+                unknownCards,
+                isRevolution: false,
+                DaifugoRuleSettings.Basic
+            );
+            List<Card> onlyTwo = CardNotation.ParseCards("S2");
+            List<Card> onlyFive = CardNotation.ParseCards("S5");
+
+            Assert.Greater(enabled.Evaluate(onlyTwo).Cost, enabled.Evaluate(onlyFive).Cost);
+            Assert.Less(disabled.Evaluate(onlyTwo).Cost, disabled.Evaluate(onlyFive).Cost);
+            // 空の手札（上がった後）は重くしない
+            Assert.AreEqual(0, enabled.Evaluate(new List<Card>()).Cost);
+        }
+
+        // 手札に残っているジョーカーは、1 枚ごとに JokerHoldCost だけ軽く見積もる（早いうちに使わないように）
+        [Test]
+        public void Evaluate_SubtractsJokerHoldCost_ForEachJoker()
+        {
+            List<Card> hand = CardNotation.ParseCards("S2 JK");
+            var evaluator = new DaifugoHandEvaluator(
+                hand,
+                new List<Card>(),
+                isRevolution: false,
+                DaifugoRuleSettings.Basic
+            );
+
+            // 誰も返せない手（ControlPlayCost）は、S2 と JK のどちらでも同じだが、JK には JokerHoldCost が加わる
+            Assert.AreEqual(
+                evaluator.Evaluate(CardNotation.ParseCards("S2")).Cost
+                    + DaifugoHandEvaluator.JokerHoldCost,
+                evaluator.Evaluate(CardNotation.ParseCards("JK")).Cost,
+                1e-9
+            );
+        }
+
+        // 返される手の重さには、他のプレイヤーの手に返す時の使いやすさも入る
+        // 自分から出した時に返せる強さの種類が同じなら、弱い手（返す時に使いにくい手）ほど重い
+        [Test]
+        public void Evaluate_WeakerPlayIsHeavier_WhenReturnedEqually()
+        {
+            List<Card> hand = CardNotation.ParseCards("S5 S9");
+            // S5 も S9 も、10・J の 2 種類で返される
+            var evaluator = new DaifugoHandEvaluator(
+                hand,
+                CardNotation.ParseCards("H10 HJ"),
+                isRevolution: false,
+                DaifugoRuleSettings.Basic
+            );
+
+            Assert.Greater(
+                evaluator.Evaluate(CardNotation.ParseCards("S5")).Cost,
+                evaluator.Evaluate(CardNotation.ParseCards("S9")).Cost
+            );
+        }
+
         // 手札が 64 枚より多い場合も、手札にないカードを渡すと例外
         [Test]
         public void Evaluate_Throws_WhenCardIsNotInLargeHand()
@@ -77,6 +168,29 @@ namespace Zizo.Daifugo.Tests
 
             Assert.Throws<System.ArgumentException>(() =>
                 evaluator.Evaluate(CardNotation.ParseCards("JK"))
+            );
+        }
+
+        // 偶奇場: 返す手は同じ偶奇に限るので、奇数で最強の A は、2 が残っていても返されない
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void IsUnbeatable_ConsidersOnlySameParity(bool isParityFieldEnabled, bool expected)
+        {
+            IReadOnlyList<Card> hand = CardNotation.ParseCards("SA");
+            var evaluator = new DaifugoHandEvaluator(
+                hand,
+                CardNotation.ParseCards("S2 HK"),
+                isRevolution: false,
+                DaifugoRuleSettings.Basic.With(isParityFieldEnabled: isParityFieldEnabled)
+            );
+
+            Assert.AreEqual(
+                expected,
+                evaluator.IsUnbeatable(
+                    PlayAnalyzer.Analyze(hand)[0],
+                    isReversed: false,
+                    lockedSuits: null
+                )
             );
         }
     }

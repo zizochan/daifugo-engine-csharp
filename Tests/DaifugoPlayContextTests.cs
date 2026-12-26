@@ -18,6 +18,8 @@ namespace Zizo.Daifugo.Tests
             Assert.IsFalse(context.IsStrengthReversed);
             CollectionAssert.IsEmpty(context.LockedSuits);
             Assert.IsFalse(context.IsSuitLocked);
+            Assert.IsFalse(context.IsTenSealed);
+            Assert.IsFalse(context.IsSixBarrier);
         }
 
         // ルール設定は必須

@@ -13,20 +13,36 @@ namespace Zizo.Daifugo
         // 階段革命になる、階段の枚数（これ以上）
         internal const int StairsRevolutionCardCount = 4;
 
+        // 一揆になる、同じ数字の複数枚出しの枚数（これ以上）
+        internal const int UprisingCardCount = 3;
+
         // 砂嵐になる、同じ数字（SandstormRanks）の枚数
         internal const int SandstormCardCount = 3;
 
         // 救急車になる、同じ数字（AmbulanceRanks）の枚数
         internal const int AmbulanceCardCount = 2;
 
+        // ラッキーセブンになる、同じ数字（LuckySevenRanks）の枚数
+        internal const int LuckySevenCardCount = 3;
+
+        // 4 止めで出す枚数の、出た 8 の枚数に対する倍率
+        internal const int FourStopCardCountMultiplier = 2;
+
+        // 数字縛り（NumberLock）の差（差の数字縛りは DaifugoRuleSettings.StepNumberLockSteps）
+        internal const int NumberLockStep = 1;
+
         // play を、context の場の上に出せるか（場が空なら、出し方の形が有効な限り常に出せる）
         // 同じ形・同じ枚数で、より強い場合だけ出せる
         // 強さが逆（革命中・11 バック中など）の場合は強さが逆になる（ジョーカーだけの手は最強のまま）
         // 縛り中は、縛られたスートの手しか出せない
-        // 数字縛り中は、縛られた数字より 1 つ強い数字の手（ジョーカーだけの手はその数字の代わり）しか出せない（強さは比べない）
-        // スペ 3 返しが有効な場合、ジョーカー 1 枚の上にスペ 3 返しのカード（SpadeThreeReturnCards、既定は♠3）を 1 枚出せる
+        // 数字縛り中は、縛られた数字より 1 つ（差の数字縛りでは LockedRankStep だけ）強い数字の手（ジョーカーだけの手はその数字の代わりで、その数字がなくても出せる）しか出せない（強さは比べない）
+        // ただし、ジョーカーだけの手の上にジョーカーだけの手は、数字縛り中も出せない（ジョーカーより強い手はない）
+        // スペ 3 返しが有効な場合、ジョーカーだけの手の上に、同じ枚数のスペ 3 返しのカード（SpadeThreeReturnCards、既定は♠3）を出せる
         // 砂嵐が有効な場合、3 枚出しの上に砂嵐の数字（SandstormRanks、既定は 3）を 3 枚、強さ（と数字縛り）に関係なく出せる（縛りには従う）
         // 階段・エンペラーが無効な場合、その形は出せない
+        // 偶奇場の場合、今の場に合う数字の手（ジョーカーだけの手はどちらでもよい）しか出せない。スペ 3 返しだけは、場に関係なく出せる
+        // 10 封じ中は、一番強い数字（強さが逆の時は一番弱い数字）とジョーカーを含む手は出せない（スペ 3 返し・砂嵐でも出せない）
+        // 6 バリア中は、スペ 3 返し・砂嵐の効果がないので、普通の強さで比べる
         public static bool CanBeat(CardPlay play, DaifugoPlayContext context)
         {
             if (play == null)
@@ -47,24 +63,40 @@ namespace Zizo.Daifugo
             CardPlay fieldPlay = context.FieldPlay;
             if (fieldPlay == null)
             {
-                return true;
+                return MatchesFieldParity(play, context);
             }
 
-            if (!MatchesSuitLock(play, context))
+            if (!MatchesSuitLock(play, context) || !MatchesColorLock(play, context))
             {
                 return false;
             }
 
-            if (CausesSpadeThreeReturn(play, fieldPlay, context.Settings))
+            if (context.IsTenSealed && play.Cards.Any(card => IsTenSealedCard(card, context)))
+            {
+                return false;
+            }
+
+            if (!context.IsSixBarrier && CausesSpadeThreeReturn(play, fieldPlay, context.Settings))
             {
                 return true;
             }
 
+            if (!MatchesFieldParity(play, context))
+            {
+                return false;
+            }
+
             if (
-                CausesSandstorm(play, context.Settings)
+                !context.IsSixBarrier
+                && CausesSandstorm(play, context.Settings)
                 && fieldPlay.Type == PlayType.Group
                 && fieldPlay.Count == SandstormCardCount
             )
+            {
+                return true;
+            }
+
+            if (CausesAssassination(play, context))
             {
                 return true;
             }
@@ -74,7 +106,13 @@ namespace Zizo.Daifugo
             {
                 return play.Type == fieldPlay.Type
                     && play.Count == fieldPlay.Count
-                    && MatchesNumberLock(play, context.LockedRank.Value, isReversed);
+                    && !(play.IsJokerOnly && fieldPlay.IsJokerOnly)
+                    && MatchesNumberLock(
+                        play,
+                        context.LockedRank.Value,
+                        isReversed,
+                        context.LockedRankStep
+                    );
             }
 
             return play.Type == fieldPlay.Type
@@ -111,7 +149,8 @@ namespace Zizo.Daifugo
             return play.Type == PlayType.Group && play.Count >= RevolutionCardCount;
         }
 
-        // ルール設定で革命が有効で、play が革命になる手か（階段革命が有効なら、4 枚以上の階段も革命になる）
+        // ルール設定で、play が革命になる手か（革命が有効なら同じ数字の 4 枚以上、階段革命が有効なら 4 枚以上の階段）
+        // 革命と階段革命は別のルールで、片方だけ有効にしてもよい
         public static bool CausesRevolution(CardPlay play, DaifugoRuleSettings settings)
         {
             if (settings == null)
@@ -119,15 +158,38 @@ namespace Zizo.Daifugo
                 throw new ArgumentNullException(nameof(settings));
             }
 
-            return settings.IsRevolutionEnabled
-                && (
-                    IsRevolutionPlay(play)
-                    || (settings.IsStairsRevolutionEnabled && IsStairsRevolutionPlay(play))
-                );
+            return (settings.IsRevolutionEnabled && IsRevolutionPlay(play))
+                || (settings.IsStairsRevolutionEnabled && IsStairsRevolutionPlay(play));
+        }
+
+        // ルール設定で、title の身分のプレイヤーが play を出すと一揆になるか（一揆が有効で、大貧民が同じ数字の 3 枚以上を出した）
+        // title は前のゲームの身分（1 ゲーム目など、身分がなければ null で、一揆にならない）
+        // 革命になる手（CausesRevolution）は一揆にしない（同じ手で 2 回入れ替わらないように）。革命になるかどうかは、この 2 つを合わせて見る
+        public static bool CausesUprising(
+            CardPlay play,
+            DaifugoRuleSettings settings,
+            DaifugoTitle? title
+        )
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsUprisingEnabled
+                && title == DaifugoTitle.Daihinmin
+                && play.Type == PlayType.Group
+                && play.Count >= UprisingCardCount
+                && !CausesRevolution(play, settings);
         }
 
         // 階段革命になる手か（4 枚以上の階段。ジョーカーを含めてよい）
-        // 革命・階段革命が有効かどうかは見ないので、CausesRevolution() と合わせて使う
+        // 階段革命が有効かどうかは見ないので、CausesRevolution() と合わせて使う
         public static bool IsStairsRevolutionPlay(CardPlay play)
         {
             if (play == null)
@@ -164,6 +226,7 @@ namespace Zizo.Daifugo
 
         // ルール設定で禁止上がりが有効で、play を context の場に出す時、上がりに使えない手か
         // （手札が play だけの時に出すと反則上がり）。禁止のカードは、出す前の強さの向きで決まる
+        // 6 バリア中は、どのカードで上がっても反則にならない
         public static bool IsForbiddenFinishPlay(CardPlay play, DaifugoPlayContext context)
         {
             if (play == null)
@@ -178,6 +241,11 @@ namespace Zizo.Daifugo
 
             DaifugoRuleSettings settings = context.Settings;
             if (!settings.IsForbiddenFinishEnabled)
+            {
+                return false;
+            }
+
+            if (context.IsSixBarrier)
             {
                 return false;
             }
@@ -227,7 +295,7 @@ namespace Zizo.Daifugo
         }
 
         // ルール設定でスペ 3 返しが有効で、play がスペ 3 返しになる手か
-        // （場がジョーカー 1 枚の時に、スペ 3 返しのカード（SpadeThreeReturnCards、既定は♠3）を 1 枚出す。ジョーカーはその代わりにならない）
+        // （場がジョーカーだけの手の時に、スペ 3 返しのカード（SpadeThreeReturnCards、既定は♠3）だけを同じ枚数出す。ジョーカーはその代わりにならない）
         public static bool CausesSpadeThreeReturn(
             CardPlay play,
             CardPlay fieldPlay,
@@ -246,10 +314,47 @@ namespace Zizo.Daifugo
 
             return settings.IsSpadeThreeReturnEnabled
                 && fieldPlay != null
-                && fieldPlay.Count == 1
                 && fieldPlay.IsJokerOnly
-                && play.Count == 1
-                && settings.SpadeThreeReturnCards.Contains(play.Cards[0]);
+                && play.Type == PlayType.Group
+                && play.Count == fieldPlay.Count
+                && play.Cards.All(card => settings.SpadeThreeReturnCards.Contains(card));
+        }
+
+        // ルール設定で暗殺が有効で、play が context の場の手を暗殺する手か（強さに関係なく出せる）
+        // 場の手が一番強い数字（強さが逆の時は一番弱い数字）の同じ数字の組で、play が一番弱い数字（逆なら一番強い数字）の同じ枚数の組
+        // ジョーカーで補ってよい（どちらもジョーカーだけの手は含まない）。数字縛り中と 6 バリア中は起きない
+        public static bool CausesAssassination(CardPlay play, DaifugoPlayContext context)
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+
+            DaifugoRuleSettings settings = context.Settings;
+            CardPlay fieldPlay = context.FieldPlay;
+            if (
+                !settings.IsAssassinationEnabled
+                || context.IsSixBarrier
+                || context.LockedRank != null
+                || fieldPlay == null
+            )
+            {
+                return false;
+            }
+
+            CardRank strongestRank = context.IsStrengthReversed
+                ? settings.WeakestRank
+                : settings.StrongestRank;
+            CardRank weakestRank = context.IsStrengthReversed
+                ? settings.StrongestRank
+                : settings.WeakestRank;
+            return IsGroupOf(fieldPlay, new[] { strongestRank }, fieldPlay.Count)
+                && IsGroupOf(play, new[] { weakestRank }, fieldPlay.Count);
         }
 
         // ルール設定で 11 バックが有効で、play が 11 バックになる手か
@@ -265,15 +370,23 @@ namespace Zizo.Daifugo
         }
 
         // ルール設定で 8 切りが有効で、play が 8 切りになる手か
-        // （8 切りの数字（EightCutRanks、既定は 8）を含む手。ジョーカーで補った数字も含む。ジョーカーだけの手は含まない）
+        // （8 切りの数字（EightCutRanks、既定は 8）の 1 枚出し・複数枚出し。ジョーカーで補った数字も含む。ジョーカーだけの手は含まない）
+        // 8 を含む階段・エンペラーは 8 切りにならない（公式ルールと同じ）
         public static bool CausesEightCut(CardPlay play, DaifugoRuleSettings settings)
         {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
             if (settings == null)
             {
                 throw new ArgumentNullException(nameof(settings));
             }
 
-            return settings.IsEightCutEnabled && GetRankCount(play, settings.EightCutRanks) > 0;
+            return settings.IsEightCutEnabled
+                && play.Type == PlayType.Group
+                && GetRankCount(play, settings.EightCutRanks) > 0;
         }
 
         // ルール設定で 6 戻しが有効で、play が 6 戻しになる手か（11 バック中かどうかは見ない）
@@ -286,6 +399,126 @@ namespace Zizo.Daifugo
             }
 
             return settings.IsSixReturnEnabled && GetRankCount(play, settings.SixReturnRanks) > 0;
+        }
+
+        // ルール設定で Q 解きが有効で、play が Q 解きになる手か（縛られているかどうかは見ない）
+        // （Q 解きの数字（QueenUnlockRanks、既定は Q）を含む手。ジョーカーで補った数字も含む。ジョーカーだけの手は含まない）
+        public static bool CausesQueenUnlock(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsQueenUnlockEnabled
+                && GetRankCount(play, settings.QueenUnlockRanks) > 0;
+        }
+
+        // ルール設定で 10 封じが有効で、play が 10 封じになる手か（10 封じ中かどうかは見ない）
+        // （10 封じの数字（TenSealRanks、既定は 10）を含む手。ジョーカーで補った数字も含む。ジョーカーだけの手は含まない）
+        public static bool CausesTenSeal(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsTenSealEnabled && GetRankCount(play, settings.TenSealRanks) > 0;
+        }
+
+        // ルール設定で 6 バリアが有効で、play が 6 バリアになる手か（6 バリア中かどうかは見ない）
+        // （6 バリアの数字（SixBarrierRanks、既定は 6）を含む手。ジョーカーで補った数字も含む。ジョーカーだけの手は含まない）
+        public static bool CausesSixBarrier(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsSixBarrierEnabled && GetRankCount(play, settings.SixBarrierRanks) > 0;
+        }
+
+        // ルール設定で A 回しが有効な時に、play で起きる A 回しで全員が渡す枚数（A 回しの数字（AceRotationRanks、既定は A）の枚数。ジョーカーで補った数字も含む）
+        // 無効な場合・その数字を含まない場合は 0
+        public static int GetAceRotationCardCount(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsAceRotationEnabled
+                ? GetRankCount(play, settings.AceRotationRanks)
+                : 0;
+        }
+
+        // ルール設定で K 拾いが有効な時に、play で起きる K 拾いで各プレイヤーが取る枚数（K 拾いの数字（KingPickupRanks、既定は K）の枚数。ジョーカーで補った数字も含む）
+        // 無効な場合・その数字を含まない場合は 0
+        public static int GetKingPickupCardCount(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsKingPickupEnabled ? GetRankCount(play, settings.KingPickupRanks) : 0;
+        }
+
+        // ルール設定でジョーカー請求が有効な時に、play で次のプレイヤーに請求するジョーカーの枚数
+        // （ジョーカー請求の数字（JokerClaimRanks、既定は 4）の枚数。ジョーカーで補った数字も含む）。無効な場合・その数字を含まない場合は 0
+        public static int GetJokerClaimCardCount(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsJokerClaimEnabled ? GetRankCount(play, settings.JokerClaimRanks) : 0;
+        }
+
+        // ルール設定で K 牧師が有効な時に、play で全員が次のプレイヤーに渡す枚数
+        // （K 牧師の数字（PassAroundRanks、既定は K）の枚数。ジョーカーで補った数字も含む）。無効な場合・その数字を含まない場合は 0
+        public static int GetPassAroundCardCount(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsPassAroundEnabled ? GetRankCount(play, settings.PassAroundRanks) : 0;
+        }
+
+        // ルール設定で 4 爆破が有効な時に、play で場を取ったら 4 爆破で捨てる枚数（4 爆破の数字（FourBlastRanks、既定は 4）の枚数。ジョーカーで補った数字も含む）
+        // 無効な場合・その数字を含まない場合は 0
+        public static int GetFourBlastCardCount(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsFourBlastEnabled ? GetRankCount(play, settings.FourBlastRanks) : 0;
+        }
+
+        // 10 封じで出せなくなるカードか（ジョーカーと、今の強さの向きで一番強い数字。通常の山札では 2、強さが逆なら 3）
+        // 10 封じ中かどうかは見ないので、DaifugoPlayContext.IsTenSealed と合わせて使う
+        public static bool IsTenSealedCard(Card card, DaifugoPlayContext context)
+        {
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+
+            if (card.IsJoker)
+            {
+                return true;
+            }
+
+            DaifugoRuleSettings settings = context.Settings;
+            CardRank strongestRank = context.IsStrengthReversed
+                ? settings.WeakestRank
+                : settings.StrongestRank;
+            return card.Rank == strongestRank;
         }
 
         // ルール設定で砂嵐が有効で、play が砂嵐になる手か
@@ -314,6 +547,19 @@ namespace Zizo.Daifugo
                 && IsGroupOf(play, settings.AmbulanceRanks, AmbulanceCardCount);
         }
 
+        // ルール設定でラッキーセブンが有効で、play がラッキーセブンになる手か
+        // （ラッキーセブンの数字（LuckySevenRanks、既定は 7）のちょうど 3 枚出し。ジョーカーで補ってよい。ジョーカーだけの手は含まない）
+        public static bool CausesLuckySeven(CardPlay play, DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsLuckySevenEnabled
+                && IsGroupOf(play, settings.LuckySevenRanks, LuckySevenCardCount);
+        }
+
         // 出すと、その場で場が流れる手か（8 切り・スペ 3 返し・砂嵐・救急車。fieldPlay は出す前の場の手）
         public static bool CausesFieldClear(
             CardPlay play,
@@ -322,9 +568,313 @@ namespace Zizo.Daifugo
         )
         {
             return CausesEightCut(play, settings)
-                || CausesSpadeThreeReturn(play, fieldPlay, settings)
+                || CausesFieldClearWithoutEightCut(play, fieldPlay, settings);
+        }
+
+        // 8 切り以外の理由（スペ 3 返し・砂嵐・救急車）で、出すとその場で場が流れる手か（7 カウンターで 8 切りを取り消しても流れるか）
+        internal static bool CausesFieldClearWithoutEightCut(
+            CardPlay play,
+            CardPlay fieldPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            return CausesSpadeThreeReturn(play, fieldPlay, settings)
                 || CausesSandstorm(play, settings)
                 || CausesAmbulance(play, settings);
+        }
+
+        // eightCutPlay（8 切りになった手）を 4 止めで返す時に出す枚数（8 切りの数字（EightCutRanks）の枚数の 2 倍。8 切りにならない手は 0）
+        public static int GetFourStopCardCount(CardPlay eightCutPlay, DaifugoRuleSettings settings)
+        {
+            if (eightCutPlay == null)
+            {
+                throw new ArgumentNullException(nameof(eightCutPlay));
+            }
+
+            if (!CausesEightCut(eightCutPlay, settings))
+            {
+                return 0;
+            }
+
+            return GetRankCount(eightCutPlay, settings.EightCutRanks) * FourStopCardCountMultiplier;
+        }
+
+        // effect（数字・カードで起きる特殊ルールの効果）を起こすのに、1 回の手でそろえる、効果の数字・カードの最小の枚数（ジョーカーで補ってよい）
+        // 砂嵐・ラッキーセブンは 3 枚、救急車は 2 枚、4 止めは 8 切りの 8 が 1 枚の時の 2 枚。それ以外の効果は 1 枚
+        public static int GetRequiredCardCount(DaifugoActionEvent effect)
+        {
+            switch (effect)
+            {
+                case DaifugoActionEvent.Sandstorm:
+                    return SandstormCardCount;
+                case DaifugoActionEvent.Ambulance:
+                    return AmbulanceCardCount;
+                case DaifugoActionEvent.LuckySeven:
+                    return LuckySevenCardCount;
+                case DaifugoActionEvent.FourStop:
+                    return FourStopCardCountMultiplier;
+                default:
+                    return 1;
+            }
+        }
+
+        // ルール設定で 4 止めが有効で、play が eightCutPlay（8 切りになった手）を返す 4 止めか
+        // （4 止めの数字（FourStopRanks、既定は 4）を、GetFourStopCardCount() 枚そろえた手。ジョーカーで補ってよい。ジョーカーだけの手は含まない）
+        public static bool IsFourStop(
+            CardPlay play,
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsFourStopEnabled
+                && IsGroupOf(
+                    play,
+                    settings.FourStopRanks,
+                    GetFourStopCardCount(eightCutPlay, settings)
+                );
+        }
+
+        // ルール設定で 7 カウンターが有効で、play が eightCutPlay（8 切りになった手）を返す 7 カウンターか
+        // （7 カウンターのカード（SevenCounterCards、既定は♦7）1 枚）
+        public static bool IsSevenCounter(
+            CardPlay play,
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (eightCutPlay == null)
+            {
+                throw new ArgumentNullException(nameof(eightCutPlay));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsSevenCounterEnabled
+                && CausesEightCut(eightCutPlay, settings)
+                && play.Type == PlayType.Group
+                && play.Count == 1
+                && settings.SevenCounterCards.Contains(play.Cards[0]);
+        }
+
+        // ルール設定で 10 返しが有効で、play が eightCutPlay（8 切りになった手）を返す 10 返しか
+        // （10 返しの数字（TenReturnRanks、既定は 10）を、出た 8 と同じ枚数・同じスートでそろえた手。ジョーカーで補ってよい。ジョーカーだけの手は含まない）
+        public static bool IsTenReturn(
+            CardPlay play,
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (eightCutPlay == null)
+            {
+                throw new ArgumentNullException(nameof(eightCutPlay));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            if (
+                !settings.IsTenReturnEnabled
+                || !CausesEightCut(eightCutPlay, settings)
+                || !IsGroupOf(
+                    play,
+                    settings.TenReturnRanks,
+                    GetRankCount(eightCutPlay, settings.EightCutRanks)
+                )
+            )
+            {
+                return false;
+            }
+
+            // 出た 8 のスートを 1 枚ずつ、同じスートの 10 かジョーカーで受ける（8 の代わりのジョーカーの分は、どのスートでもよい）
+            List<CardSuit> remainingSuits = play
+                .Cards.Where(card => !card.IsJoker)
+                .Select(card => card.Suit)
+                .ToList();
+            int missingCount = GetTenReturnSuits(eightCutPlay, settings)
+                .Count(suit => !remainingSuits.Remove(suit));
+            return missingCount <= play.Cards.Count(card => card.IsJoker);
+        }
+
+        // 10 返しで、出す 10 にそろえるスート（8 切りの数字として出したカードのスート。8 の代わりのジョーカーは含まない）
+        private static List<CardSuit> GetTenReturnSuits(
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            return eightCutPlay
+                .Cards.Where(card => !card.IsJoker && settings.EightCutRanks.Contains(card.Rank))
+                .Select(card => card.Suit)
+                .ToList();
+        }
+
+        // hand から出せる、eightCutPlay（8 切りになった手）を返す手（4 止め・10 返し・7 カウンター）を全て返す（返せなければ空）
+        // 4 止め・10 返しが先で、数字ごとに 1 つ（ジョーカーはなるべく使わず、弱いカードから使う）。7 カウンターはカードごとに 1 つ
+        public static IReadOnlyList<CardPlay> GetEightCutCounters(
+            IReadOnlyList<Card> hand,
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (hand == null)
+            {
+                throw new ArgumentNullException(nameof(hand));
+            }
+
+            if (eightCutPlay == null)
+            {
+                throw new ArgumentNullException(nameof(eightCutPlay));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            var counters = new List<CardPlay>();
+            if (!CausesEightCut(eightCutPlay, settings))
+            {
+                return counters;
+            }
+
+            List<Card> sortedHand = hand.ToList();
+            sortedHand.Sort(Card.CompareByStrength);
+            if (settings.IsFourStopEnabled)
+            {
+                int count = GetFourStopCardCount(eightCutPlay, settings);
+                List<Card> jokers = sortedHand.Where(card => card.IsJoker).ToList();
+                foreach (CardRank rank in settings.FourStopRanks)
+                {
+                    List<Card> cards = sortedHand
+                        .Where(card => !card.IsJoker && card.Rank == rank)
+                        .Take(count)
+                        .ToList();
+                    if (cards.Count == 0 || cards.Count + jokers.Count < count)
+                    {
+                        continue;
+                    }
+
+                    cards.AddRange(jokers.Take(count - cards.Count));
+                    CardPlay fourStop = PlayAnalyzer
+                        .Analyze(cards)
+                        .FirstOrDefault(play => IsFourStop(play, eightCutPlay, settings));
+                    if (fourStop != null)
+                    {
+                        counters.Add(fourStop);
+                    }
+                }
+            }
+
+            if (settings.IsTenReturnEnabled)
+            {
+                int count = GetRankCount(eightCutPlay, settings.EightCutRanks);
+                List<CardSuit> suits = GetTenReturnSuits(eightCutPlay, settings);
+                foreach (CardRank rank in settings.TenReturnRanks)
+                {
+                    // 同じスートの 10 → 足りないスートはジョーカー → 8 の代わりのジョーカーの分は残りの 10 → ジョーカーの順に使う
+                    List<Card> tens = sortedHand
+                        .Where(card => !card.IsJoker && card.Rank == rank)
+                        .ToList();
+                    List<Card> jokers = sortedHand.Where(card => card.IsJoker).ToList();
+                    var cards = new List<Card>();
+                    int missingCount = 0;
+                    foreach (CardSuit suit in suits)
+                    {
+                        int index = tens.FindIndex(card => card.Suit == suit);
+                        if (index < 0)
+                        {
+                            missingCount++;
+                            continue;
+                        }
+
+                        cards.Add(tens[index]);
+                        tens.RemoveAt(index);
+                    }
+
+                    int freeCount = count - suits.Count;
+                    int freeTenCount = Math.Min(tens.Count, freeCount);
+                    cards.AddRange(tens.Take(freeTenCount));
+                    missingCount += freeCount - freeTenCount;
+                    if (missingCount > jokers.Count || cards.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    cards.AddRange(jokers.Take(missingCount));
+                    CardPlay tenReturn = PlayAnalyzer
+                        .Analyze(cards)
+                        .FirstOrDefault(play => IsTenReturn(play, eightCutPlay, settings));
+                    if (tenReturn != null)
+                    {
+                        counters.Add(tenReturn);
+                    }
+                }
+            }
+
+            if (settings.IsSevenCounterEnabled)
+            {
+                foreach (Card card in settings.SevenCounterCards.Where(sortedHand.Contains))
+                {
+                    counters.Add(PlayAnalyzer.Analyze(new[] { card })[0]);
+                }
+            }
+
+            return counters;
+        }
+
+        // cards が、eightCutPlay（8 切りになった手）を返す手（4 止め・10 返し・7 カウンター）になる場合は、その出し方を返す（ならない場合は null）
+        public static CardPlay FindEightCutCounter(
+            IReadOnlyList<Card> cards,
+            CardPlay eightCutPlay,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (cards == null)
+            {
+                throw new ArgumentNullException(nameof(cards));
+            }
+
+            if (eightCutPlay == null)
+            {
+                throw new ArgumentNullException(nameof(eightCutPlay));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return PlayAnalyzer
+                .Analyze(cards)
+                .FirstOrDefault(play =>
+                    IsFourStop(play, eightCutPlay, settings)
+                    || IsTenReturn(play, eightCutPlay, settings)
+                    || IsSevenCounter(play, eightCutPlay, settings)
+                );
         }
 
         // 手のスート（ジョーカーを除く。階段は階段のスート 1 つ）
@@ -346,6 +896,17 @@ namespace Zizo.Daifugo
                 .Distinct()
                 .OrderBy(suit => suit)
                 .ToList();
+        }
+
+        // ルール設定で、スートの縛りが起きるか（縛りか片縛りのどちらかが有効。片縛りは、スートが全て同じ時の縛りも含む）
+        internal static bool HasSuitLock(DaifugoRuleSettings settings)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return settings.IsSuitLockEnabled || settings.IsPartialSuitLockEnabled;
         }
 
         // context の縛りに合う手か（縛られていなければ常に true）
@@ -385,7 +946,7 @@ namespace Zizo.Daifugo
         // context の場の上に play を出した時に縛りになるなら、縛られるスートを返す（ならなければ空）
         // 縛りになるのは（エンペラーを除く）、同じスートの階段どうしか、ジョーカーを含まない複数枚出し（1 枚出しを含む）どうしでスートが同じ場合
         // 片縛りが有効な場合、複数枚出しはスートの一部だけが同じでも、同じスートで縛りになる
-        // 縛りが有効かどうか・もう縛られているかは見ないので、DaifugoRuleSettings.IsSuitLockEnabled と合わせて使う
+        // 縛りが有効かどうか・もう縛られているかは見ないので、HasSuitLock() と合わせて使う
         internal static IReadOnlyList<CardSuit> GetNewSuitLock(
             CardPlay play,
             DaifugoPlayContext context
@@ -428,7 +989,160 @@ namespace Zizo.Daifugo
             return suits.SequenceEqual(fieldSuits) ? suits : Array.Empty<CardSuit>();
         }
 
-        // ルール設定で、play の形（階段・エンペラー）を出してよいか
+        // スートの色（♠♣ が黒、♥♦ が赤）。ジョーカーには色がないので例外
+        public static CardColor GetColor(CardSuit suit)
+        {
+            switch (suit)
+            {
+                case CardSuit.Spade:
+                case CardSuit.Club:
+                    return CardColor.Black;
+                case CardSuit.Heart:
+                case CardSuit.Diamond:
+                    return CardColor.Red;
+                default:
+                    throw new ArgumentException("Joker has no color", nameof(suit));
+            }
+        }
+
+        // 手のカードの色の組み合わせ（ジョーカーを除く。同じ色は枚数分並ぶ。Black, Red の順。階段は階段のスートの色 1 つ）
+        internal static IReadOnlyList<CardColor> GetColors(CardPlay play)
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (play.Type == PlayType.Stairs)
+            {
+                return new[] { GetColor(play.StairsSuit) };
+            }
+
+            return play
+                .Cards.Where(card => !card.IsJoker)
+                .Select(card => GetColor(card.Suit))
+                .OrderBy(color => color)
+                .ToList();
+        }
+
+        // context の色縛りに合う手か（縛られていなければ常に true）
+        // 手の色が、縛られた色の組み合わせと同じ（ジョーカーは足りない色の代わりになる。階段は補えない）
+        internal static bool MatchesColorLock(CardPlay play, DaifugoPlayContext context)
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+
+            IReadOnlyList<CardColor> lockedColors = context.LockedColors;
+            if (lockedColors.Count == 0)
+            {
+                return true;
+            }
+
+            // 縛られた色を 1 枚ずつ手の色から取っていき、余った色があれば合わない。足りない色はジョーカーで補う
+            List<CardColor> remaining = GetColors(play).ToList();
+            int missingCount = 0;
+            foreach (CardColor color in lockedColors)
+            {
+                if (!remaining.Remove(color))
+                {
+                    missingCount++;
+                }
+            }
+
+            int substituteCount =
+                play.Type == PlayType.Group ? play.Cards.Count(card => card.IsJoker) : 0;
+            return remaining.Count == 0 && missingCount <= substituteCount;
+        }
+
+        // context の場の上に play を出した時に色縛りになるなら、縛られる色の組み合わせを返す（ならなければ空）
+        // 縛りになるのは（エンペラーを除く）、同じ色の階段どうしか、ジョーカーを含まない複数枚出し（1 枚出しを含む）どうしで色の組み合わせが同じ場合
+        // 色縛りが有効かどうか・もう縛られているかは見ない
+        internal static IReadOnlyList<CardColor> GetNewColorLock(
+            CardPlay play,
+            DaifugoPlayContext context
+        )
+        {
+            if (play == null)
+            {
+                throw new ArgumentNullException(nameof(play));
+            }
+
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+
+            // エンペラーは色の組み合わせがいつも同じなので、縛りにはならない
+            CardPlay fieldPlay = context.FieldPlay;
+            if (
+                fieldPlay == null
+                || play.Type == PlayType.Emperor
+                || play.Type != fieldPlay.Type
+                || play.Count != fieldPlay.Count
+            )
+            {
+                return Array.Empty<CardColor>();
+            }
+
+            if (play.Type == PlayType.Group && (play.ContainsJoker || fieldPlay.ContainsJoker))
+            {
+                return Array.Empty<CardColor>();
+            }
+
+            IReadOnlyList<CardColor> colors = GetColors(play);
+            return colors.SequenceEqual(GetColors(fieldPlay)) ? colors : Array.Empty<CardColor>();
+        }
+
+        // context の場の上に play を出すと、新しく縛り（スート・色）が始まるか（Q 解きは見ない）
+        internal static bool StartsLock(CardPlay play, DaifugoPlayContext context)
+        {
+            if (context.IsSuitLocked)
+            {
+                return false;
+            }
+
+            if (HasSuitLock(context.Settings) && GetNewSuitLock(play, context).Count > 0)
+            {
+                return true;
+            }
+
+            return context.Settings.IsColorLockEnabled
+                && !context.IsColorLocked
+                && GetNewColorLock(play, context).Count > 0;
+        }
+
+        // rank が奇数か偶数か（A = 1、2 = 2 として数える）
+        public static DaifugoParity GetParity(CardRank rank)
+        {
+            if (rank == CardRank.None)
+            {
+                throw new ArgumentException("Rank must not be None", nameof(rank));
+            }
+
+            // A・2 は、強さの順に並べるために 14・15 になっているので、数字としての値に戻してから調べる
+            int number = rank > CardRank.King ? rank - CardRank.King : (int)rank;
+            return number % 2 == 0 ? DaifugoParity.Even : DaifugoParity.Odd;
+        }
+
+        // 偶奇場で、今の場に合う手か（偶奇場でなければ true）。奇数と偶数が混ざる階段・エンペラーは、どちらの場にも合わない
+        internal static bool MatchesFieldParity(CardPlay play, DaifugoPlayContext context)
+        {
+            return context.FieldParity == null
+                || play.IsJokerOnly
+                || (
+                    play.Type == PlayType.Group
+                    && GetParity(play.LowestRank) == context.FieldParity.Value
+                );
+        }
+
+        // ルール設定で、play の形（階段・エンペラー）を出してよいか（偶奇場では、どちらも出せない）
         internal static bool IsPlayTypeEnabled(CardPlay play, DaifugoRuleSettings settings)
         {
             if (play == null)
@@ -444,9 +1158,9 @@ namespace Zizo.Daifugo
             switch (play.Type)
             {
                 case PlayType.Stairs:
-                    return settings.IsStairsEnabled;
+                    return settings.IsStairsEnabled && !settings.IsParityFieldEnabled;
                 case PlayType.Emperor:
-                    return settings.IsEmperorEnabled;
+                    return settings.IsEmperorEnabled && !settings.IsParityFieldEnabled;
                 default:
                     return true;
             }
@@ -530,42 +1244,56 @@ namespace Zizo.Daifugo
             return plays;
         }
 
-        // 数字縛りに合う手か（lockedRank より、今の強さの向きで 1 つ強い数字の手。ジョーカーだけの手は、その数字の代わりになる）
-        // 1 つ強い数字がない（普段は 2、強さが逆の時は 3 で縛られている）場合は、何も出せない
-        internal static bool MatchesNumberLock(CardPlay play, CardRank lockedRank, bool isReversed)
+        // 数字縛りに合う手か（lockedRank より、今の強さの向きで step だけ強い数字の手。ジョーカーだけの手は、その数字の代わりになる）
+        // step だけ強い数字がない（差が 1 なら、普段は 2、強さが逆の時は 3 で縛られている）場合は、ジョーカーだけの手しか出せない
+        internal static bool MatchesNumberLock(
+            CardPlay play,
+            CardRank lockedRank,
+            bool isReversed,
+            int step
+        )
         {
             if (play == null)
             {
                 throw new ArgumentNullException(nameof(play));
             }
 
-            CardRank? nextRank = GetNextRank(lockedRank, isReversed);
-            if (nextRank == null || play.Type != PlayType.Group)
+            if (play.Type != PlayType.Group)
             {
                 return false;
             }
 
-            return play.IsJokerOnly || play.LowestRank == nextRank.Value;
+            if (play.IsJokerOnly)
+            {
+                return true;
+            }
+
+            CardRank? nextRank = GetNextRank(lockedRank, isReversed, step);
+            return nextRank != null && play.LowestRank == nextRank.Value;
         }
 
-        // rank より、強さの向きで 1 つ強い数字（普段は 1 つ大きい数字、強さが逆なら 1 つ小さい数字。なければ null）
-        internal static CardRank? GetNextRank(CardRank rank, bool isReversed)
+        // rank より、強さの向きで step だけ強い数字（普段は大きい数字、強さが逆なら小さい数字。なければ null）
+        internal static CardRank? GetNextRank(CardRank rank, bool isReversed, int step)
         {
             if (rank == CardRank.None)
             {
                 throw new ArgumentException("Rank must not be None", nameof(rank));
             }
 
-            int next = (int)rank + (isReversed ? -1 : 1);
+            int next = (int)rank + (isReversed ? -step : step);
             return next < (int)CardRank.Three || next > (int)CardRank.Two
                 ? (CardRank?)null
                 : (CardRank)next;
         }
 
         // context の場の上に play を出した時に数字縛りになるなら、縛られる数字（play の数字）を返す（ならなければ null）
-        // 数字縛りになるのは、ジョーカーだけでない複数枚出し（1 枚出しを含む）どうしで、play が場の手より今の強さの向きで 1 つ強い数字の場合
-        // 数字縛りが有効かどうか・もう縛られているかは見ないので、DaifugoRuleSettings.IsNumberLockEnabled と合わせて使う
-        internal static CardRank? GetNewNumberLock(CardPlay play, DaifugoPlayContext context)
+        // 数字縛りになるのは、ジョーカーだけでない複数枚出し（1 枚出しを含む）どうしで、play が場の手より今の強さの向きでちょうど step だけ強い数字の場合
+        // ルールが有効かどうか・もう縛られているかは見ないので、DaifugoRuleSettings.IsNumberLockEnabled / IsStepNumberLockEnabled と合わせて使う
+        internal static CardRank? GetNewNumberLock(
+            CardPlay play,
+            DaifugoPlayContext context,
+            int step
+        )
         {
             if (play == null)
             {
@@ -590,13 +1318,15 @@ namespace Zizo.Daifugo
                 return null;
             }
 
-            return GetNextRank(fieldPlay.LowestRank, context.IsStrengthReversed) == play.LowestRank
+            return
+                GetNextRank(fieldPlay.LowestRank, context.IsStrengthReversed, step)
+                == play.LowestRank
                 ? play.LowestRank
                 : (CardRank?)null;
         }
 
         // 手の中で rank として出したカードの枚数（ジョーカーで補った分も含む。ジョーカーだけの手は 0）
-        // 複数枚出しはそろえた数字ならその枚数、階段は rank を含めば 1 枚。5 スキップ・7 渡し・10 捨て・Q ボンバーの枚数に使う
+        // 複数枚出しはそろえた数字ならその枚数、階段は rank を含めば 1 枚。5 スキップ・7 渡し・9 戻し・10 捨て・Q ボンバーの枚数に使う
         public static int GetRankCount(CardPlay play, CardRank rank)
         {
             if (play == null)
@@ -621,6 +1351,7 @@ namespace Zizo.Daifugo
             {
                 throw new ArgumentNullException(nameof(play));
             }
+
             if (ranks == null)
             {
                 throw new ArgumentNullException(nameof(ranks));
@@ -668,6 +1399,25 @@ namespace Zizo.Daifugo
             List<Card> sorted = hand.ToList();
             sorted.Sort((left, right) => Card.CompareByStrength(right, left));
             return sorted.Take(count).ToList();
+        }
+
+        // 手札のうち、カード交換で渡せるカード（DaifugoRuleSettings.UnexchangeableCards 以外）
+        public static IReadOnlyList<Card> GetExchangeableCards(
+            IReadOnlyList<Card> hand,
+            DaifugoRuleSettings settings
+        )
+        {
+            if (hand == null)
+            {
+                throw new ArgumentNullException(nameof(hand));
+            }
+
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            return hand.Where(card => !settings.UnexchangeableCards.Contains(card)).ToList();
         }
 
         // cards が hand に含まれているか（同じカードが複数ある場合は枚数も見る）

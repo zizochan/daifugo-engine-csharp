@@ -11,5 +11,8 @@ namespace Zizo.Daifugo
 
         // 1 ゲーム目と同じ決め方（DaifugoRuleSettings.FirstGameStart。カードで決める場合は、カード交換の後に持っているプレイヤー）
         SameAsFirstGame,
+
+        // ランダムに決めたプレイヤーから（1 ゲーム目の決め方にかかわらない）
+        Random,
     }
 }

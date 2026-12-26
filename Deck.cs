@@ -6,7 +6,7 @@ namespace Zizo.Daifugo
     // 山札の作成とシャッフル
     public static class Deck
     {
-        public const int DefaultJokerCount = 1;
+        public const int DefaultJokerCount = 2;
 
         private static readonly CardSuit[] NumberSuits =
         {

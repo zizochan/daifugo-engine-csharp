@@ -1,6 +1,6 @@
 namespace Zizo.Daifugo
 {
-    // カード交換で、まだ渡していない分（身分が上のプレイヤーが、渡すカードを選ぶのを待っている）
+    // カード交換で、まだ渡していない分（身分が上のプレイヤー（逆のカード交換なら下のプレイヤー）が、渡すカードを選ぶのを待っている）
     public sealed class DaifugoExchangeRequest
     {
         public int Giver { get; }

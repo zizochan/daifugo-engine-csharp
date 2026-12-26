@@ -75,8 +75,8 @@ namespace Zizo.Daifugo.Tests
         [Test]
         public void DeckCreate_Returns52CardsPlusJokers()
         {
-            Assert.AreEqual(53, Deck.Create().Count);
-            Assert.AreEqual(54, Deck.Create(jokerCount: 2).Count);
+            Assert.AreEqual(54, Deck.Create().Count);
+            Assert.AreEqual(53, Deck.Create(jokerCount: 1).Count);
             Assert.AreEqual(52, Deck.Create(jokerCount: 0).Count);
         }
     }

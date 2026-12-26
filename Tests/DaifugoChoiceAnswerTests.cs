@@ -18,6 +18,17 @@ namespace Zizo.Daifugo.Tests
         }
 
         // 渡したリストを後から変えても、選んだものは変わらない
+        // 出さない（4 止め・7 カウンター）は、カードも数字も空
+        [Test]
+        public void Pass_HasNoCardsAndRanks()
+        {
+            DaifugoChoiceAnswer answer = DaifugoChoiceAnswer.Pass();
+
+            CollectionAssert.IsEmpty(answer.Cards);
+            CollectionAssert.IsEmpty(answer.Ranks);
+            Assert.AreEqual("Pass", answer.ToString());
+        }
+
         [Test]
         public void FromCards_CopiesCards()
         {

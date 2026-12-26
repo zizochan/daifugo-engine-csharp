@@ -34,6 +34,14 @@ namespace Zizo.Daifugo
             WeakPlays = weakPlays;
         }
 
+        // 重さだけを cost 増やした評価（分け方は同じ）
+        public DaifugoHandEvaluation AddCost(double cost)
+        {
+            return cost == 0
+                ? this
+                : new DaifugoHandEvaluation(Cost + cost, ControlPlays, WeakPlays);
+        }
+
         // play を加えた評価
         public DaifugoHandEvaluation Add(CardPlay play, double playCost, bool isControl)
         {
